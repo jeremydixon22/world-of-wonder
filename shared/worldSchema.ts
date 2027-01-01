@@ -1,5 +1,11 @@
 import { z } from "zod";
 
+export const AudiencePresetSchema = z.enum([
+  "early_storytime",
+  "classroom_inquiry",
+  "all_ages_wonder",
+]);
+
 export const BiomeIdSchema = z.enum([
   "meadow",
   "river_valley",
@@ -81,7 +87,7 @@ export const WorldBlueprintSchema = z.object({
   }),
   mutationChips: z.array(z.string().min(3).max(48)).min(3).max(4),
   artPrompt: z.string().min(10).max(450),
-  grownUpNotes: z.object({
+  presenterNotes: z.object({
     steamConcepts: z.array(z.string().min(2).max(80)).min(2).max(5),
     epistemicNote: z.string().min(10).max(300),
     offlineActivityTitle: z.string().min(4).max(90),
@@ -96,25 +102,32 @@ export type SkyMood = z.infer<typeof SkyMoodSchema>;
 export type WeatherKind = z.infer<typeof WeatherKindSchema>;
 export type SculptureKind = z.infer<typeof SculptureKindSchema>;
 
+export type GuardrailCheckStatus = "passed" | "failed" | "unverified";
+export type GuardrailOverallStatus = "verified" | "flagged" | "unverified";
+
 export interface DecisionCheckItem {
-  id: "child_safe" | "wonder_over_lecture" | "epistemic_honesty";
+  id: "audience_safe" | "wonder_over_lecture" | "epistemic_honesty";
   label: string;
+  status: GuardrailCheckStatus;
   passed: boolean;
-  confidence: number;
+  confidence: number | null;
   latencyMs: number;
   rawVerdict: string;
 }
 
 export interface GuardrailAudit {
-  model: string;
+  model: string | null;
+  status: GuardrailOverallStatus;
   allPassed: boolean;
   totalLatencyMs: number;
+  coveredFields: string[];
   checks: DecisionCheckItem[];
 }
 
 export interface WorldGenerateRequest {
   prompt: string;
   sparkKind?: z.infer<typeof SparkKindSchema>;
+  audiencePreset?: z.infer<typeof AudiencePresetSchema>;
   imageBase64?: string;
   imageMimeType?: string;
   previousInteractionId?: string;

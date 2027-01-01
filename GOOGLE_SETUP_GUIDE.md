@@ -21,7 +21,7 @@ Per the Builder Guide, **separate your hackathon project** from any existing Ant
 World of Wonder works on the free tier (`gemini-helium`, `gemini-decision-2`, `gemini-live-1`, `gemini-3.8-flash-tts`), **and** enabling Tier 1 unlocks:
 - **`gemini-nano-banana-3`** (native transparent storybook art sprites/layers, ~$0.0336 per 1K image)
 - Much higher **`gemini-live-1`** daily limits (free tier is only 20 RPD, which judges can exhaust)
-- **Paid Services data terms** (prompts and child/family demo inputs are **not** used to improve Google products)
+- **Paid Services data terms** (prompts and studio inputs are **not** used to improve Google products)
 
 To activate Tier 1 + your Pro credits:
 1. In Google AI Studio → **Billing**, link billing to your new `world-of-wonder-hack` project.

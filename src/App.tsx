@@ -1,5 +1,14 @@
 import { useEffect, useRef, useState } from "react";
-import { BookOpen, ShieldCheck, Sparkles } from "lucide-react";
+import {
+  AlertTriangle,
+  BookOpen,
+  Maximize2,
+  Minimize2,
+  ShieldCheck,
+  Sparkles,
+  XCircle,
+} from "lucide-react";
+import type { AudiencePresetId } from "../shared/principles";
 import type {
   GuardrailAudit,
   WonderSparkPreset,
@@ -19,6 +28,7 @@ import {
   fetchWorldNarration,
   fetchWorldSprite,
   generateWorld,
+  WorldApiError,
   type HealthResponse,
 } from "./lib/api";
 import {
@@ -31,12 +41,19 @@ import type { KeepsakeChapter } from "./lib/keepsake";
 
 export function App() {
   const stageRef = useRef<WonderStageHandle | null>(null);
+  const requestSeqRef = useRef(0);
+  const activeAbortRef = useRef<AbortController | null>(null);
+  const mutedRef = useRef(false);
+  const snapshotTimerRef = useRef<number | null>(null);
 
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [sparks, setSparks] = useState<WonderSparkPreset[]>([]);
+  const [audiencePreset, setAudiencePreset] =
+    useState<AudiencePresetId>("classroom_inquiry");
+  const [projectionMode, setProjectionMode] = useState(false);
+
   const [phase, setPhase] = useState<StagePhase>("idle");
   const [busy, setBusy] = useState(false);
-  const [bloomTrigger, setBloomTrigger] = useState(0);
 
   const [blueprint, setBlueprint] = useState<WorldBlueprint | null>(null);
   const [interactionId, setInteractionId] = useState<string | null>(null);
@@ -64,14 +81,45 @@ export function App() {
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
 
   useEffect(() => {
+    mutedRef.current = muted;
+  }, [muted]);
+
+  useEffect(() => {
     void fetchHealth()
       .then(setHealth)
       .catch(() => {});
     void fetchSparks()
       .then((d) => setSparks(d.sparks))
       .catch(() => {});
-    return () => stopNarration();
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setProjectionMode(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      activeAbortRef.current?.abort();
+      if (snapshotTimerRef.current !== null) {
+        window.clearTimeout(snapshotTimerRef.current);
+      }
+      stopNarration();
+    };
   }, []);
+
+  const cancelPendingAsync = () => {
+    requestSeqRef.current += 1;
+    activeAbortRef.current?.abort();
+    activeAbortRef.current = new AbortController();
+    if (snapshotTimerRef.current !== null) {
+      window.clearTimeout(snapshotTimerRef.current);
+      snapshotTimerRef.current = null;
+    }
+    return {
+      seq: requestSeqRef.current,
+      signal: activeAbortRef.current.signal,
+    };
+  };
 
   const handleSpark = async (opts: {
     prompt: string;
@@ -79,113 +127,178 @@ export function App() {
     imageBase64?: string;
     imageMimeType?: string;
   }) => {
+    const { seq, signal } = cancelPendingAsync();
+
     setErrorBanner(null);
     setBusy(true);
     setPhase("wireframe");
-    setBloomTrigger((n) => n + 1);
+    setHeroSpriteDataUrl(null);
     stopNarration();
-    playWireframeChime(muted);
+    setSpeaking(false);
+    playWireframeChime(mutedRef.current);
 
     try {
-      // Progressive flow: return WorldBlueprint + Gemini Decision 2 audit fast
-      // so the wireframe -> painted bloom begins immediately while TTS & sprite stream in.
-      const res = await generateWorld({
-        prompt: opts.prompt,
-        sparkKind: opts.sparkKind,
-        imageBase64: opts.imageBase64,
-        imageMimeType: opts.imageMimeType,
-        previousInteractionId: interactionId || undefined,
-        previousBlueprint:
-          opts.sparkKind === "mutation" && blueprint ? blueprint : undefined,
-        wantSprite: false,
-        wantNarration: false,
-      });
+      const res = await generateWorld(
+        {
+          prompt: opts.prompt,
+          sparkKind: opts.sparkKind,
+          audiencePreset,
+          imageBase64: opts.imageBase64,
+          imageMimeType: opts.imageMimeType,
+          previousInteractionId: interactionId || undefined,
+          previousBlueprint:
+            opts.sparkKind === "mutation" && blueprint ? blueprint : undefined,
+          wantSprite: false,
+          wantNarration: false,
+        },
+        signal,
+      );
 
+      // Guard against stale responses if another spark started meanwhile
+      if (seq !== requestSeqRef.current) return;
+
+      const chapterId = res.interactionId || `ch_${Date.now()}`;
       setBlueprint(res.blueprint);
-      setInteractionId(res.interactionId);
+      setInteractionId(chapterId);
       setGuardrails(res.guardrails);
-      setHeroSpriteDataUrl(null);
       setLastAudio({ base64: null, mimeType: null });
       setModelsUsed(res.modelsUsed);
       setTimingsMs(res.timingsMs);
 
-      // Sweep pigment bloom across wireframe into painted storybook world right away!
+      // Transition to blooming BEFORE updating blueprint bloom wave
       setPhase("blooming");
       updateAmbientSoundscape(
         res.blueprint.skyMood,
         res.blueprint.weather,
-        !muted,
+        !mutedRef.current,
       );
 
       const spoken = `${res.blueprint.storyBeat.narration} ${res.blueprint.storyBeat.wonderQuestion}`;
-      const activeId = res.interactionId;
 
-      // Kick off Gemini 3.8 Flash TTS narration + Nano Banana 3 transparent sprite in parallel
-      if (!muted) {
-        void fetchWorldNarration(res.blueprint).then((tts) => {
-          if (tts.modelUsed) {
-            setModelsUsed((prev) =>
-              prev.includes(tts.modelUsed!) ? prev : [...prev, tts.modelUsed!],
-            );
-          }
-          if (tts.latencyMs) {
-            setTimingsMs((prev) => (prev ? { ...prev, ttsMs: tts.latencyMs } : prev));
-          }
-          setLastAudio({ base64: tts.audioBase64, mimeType: tts.mimeType });
-          void playNarration(
-            tts.audioBase64,
-            tts.mimeType,
-            spoken,
-            false,
-            setSpeaking,
-          );
-        });
+      // Async TTS narration guarded by seq + mutedRef + AbortSignal
+      if (!mutedRef.current) {
+        void fetchWorldNarration(res.blueprint, signal)
+          .then((tts) => {
+            if (seq !== requestSeqRef.current) return;
+            if (tts.modelUsed) {
+              setModelsUsed((prev) =>
+                prev.includes(tts.modelUsed!) ? prev : [...prev, tts.modelUsed!],
+              );
+            }
+            if (tts.latencyMs) {
+              setTimingsMs((prev) =>
+                prev ? { ...prev, ttsMs: tts.latencyMs } : prev,
+              );
+            }
+            setLastAudio({ base64: tts.audioBase64, mimeType: tts.mimeType });
+            // Re-check live mute state right before playback!
+            if (!mutedRef.current) {
+              void playNarration(
+                tts.audioBase64,
+                tts.mimeType,
+                spoken,
+                false,
+                setSpeaking,
+              );
+            }
+          })
+          .catch(() => {
+            // Aborted or failed cleanly
+          });
       }
 
-      void fetchWorldSprite(res.blueprint).then((sp) => {
-        if (sp.modelUsed) {
-          setModelsUsed((prev) =>
-            prev.includes(sp.modelUsed!) ? prev : [...prev, sp.modelUsed!],
-          );
-        }
-        if (sp.latencyMs) {
-          setTimingsMs((prev) => (prev ? { ...prev, spriteMs: sp.latencyMs } : prev));
-        }
-        if (sp.dataUrl) {
-          setHeroSpriteDataUrl(sp.dataUrl);
-        }
-      });
+      // Async Nano Banana 3 transparent centerpiece guarded by seq + AbortSignal
+      void fetchWorldSprite(res.blueprint, signal)
+        .then((sp) => {
+          if (seq !== requestSeqRef.current) return;
+          if (sp.modelUsed) {
+            setModelsUsed((prev) =>
+              prev.includes(sp.modelUsed!) ? prev : [...prev, sp.modelUsed!],
+            );
+          }
+          if (sp.latencyMs) {
+            setTimingsMs((prev) =>
+              prev ? { ...prev, spriteMs: sp.latencyMs } : prev,
+            );
+          }
+          if (sp.dataUrl) {
+            setHeroSpriteDataUrl(sp.dataUrl);
+            // Persist generated centerpiece into the active keepsake chapter
+            setChapters((prev) =>
+              prev.map((ch) =>
+                ch.id === chapterId
+                  ? { ...ch, heroSpriteDataUrl: sp.dataUrl }
+                  : ch,
+              ),
+            );
+            // Re-capture full-sky WebGL snapshot after sprite fades in
+            window.setTimeout(() => {
+              if (seq !== requestSeqRef.current) return;
+              const refreshedSnap = stageRef.current?.captureSnapshot() || null;
+              if (refreshedSnap) {
+                setChapters((prev) =>
+                  prev.map((ch) =>
+                    ch.id === chapterId
+                      ? { ...ch, stageSnapshotDataUrl: refreshedSnap }
+                      : ch,
+                  ),
+                );
+              }
+            }, 900);
+          }
+        })
+        .catch(() => {
+          // Aborted or failed cleanly
+        });
 
-      // Capture a keepsake snapshot right after the bloom wave finishes sweeping
-      window.setTimeout(() => {
+      // Capture full-sky 3D snapshot once pigment bloom finishes sweeping
+      snapshotTimerRef.current = window.setTimeout(() => {
+        if (seq !== requestSeqRef.current) return;
         setPhase("alive");
         const snap = stageRef.current?.captureSnapshot() || null;
-        setChapters((prev) => [
-          ...prev,
-          {
-            id: activeId || `ch_${Date.now()}`,
-            createdAt: new Date().toISOString(),
-            blueprint: res.blueprint,
-            stageSnapshotDataUrl: snap,
-            heroSpriteDataUrl: null,
-          },
-        ]);
+        setChapters((prev) => {
+          const exists = prev.some((ch) => ch.id === chapterId);
+          if (exists) {
+            return prev.map((ch) =>
+              ch.id === chapterId ? { ...ch, stageSnapshotDataUrl: snap } : ch,
+            );
+          }
+          return [
+            ...prev,
+            {
+              id: chapterId,
+              createdAt: new Date().toISOString(),
+              blueprint: res.blueprint,
+              stageSnapshotDataUrl: snap,
+              heroSpriteDataUrl: null,
+            },
+          ];
+        });
       }, 2400);
     } catch (err) {
+      if (seq !== requestSeqRef.current) return;
+      if (err instanceof DOMException && err.name === "AbortError") return;
+
       setPhase(blueprint ? "alive" : "idle");
+      if (err instanceof WorldApiError && err.guardrails) {
+        setGuardrails(err.guardrails);
+      }
       setErrorBanner(
         err instanceof Error
           ? err.message
           : "Something interrupted the story weave — please try again.",
       );
     } finally {
-      setBusy(false);
+      if (seq === requestSeqRef.current) {
+        setBusy(false);
+      }
     }
   };
 
   const handleToggleMute = () => {
     const next = !muted;
     setMuted(next);
+    mutedRef.current = next;
     if (next) {
       stopNarration();
       setSpeaking(false);
@@ -201,6 +314,8 @@ export function App() {
 
   const handleReplay = () => {
     if (!blueprint) return;
+    setMuted(false);
+    mutedRef.current = false;
     const spoken = `${blueprint.storyBeat.narration} ${blueprint.storyBeat.wonderQuestion}`;
     void playNarration(
       lastAudio.base64,
@@ -209,79 +324,135 @@ export function App() {
       false,
       setSpeaking,
     );
-    if (muted) setMuted(false);
   };
 
   const handleNewWorld = () => {
+    cancelPendingAsync();
     stopNarration();
+    setSpeaking(false);
+    setBusy(false);
     setBlueprint(null);
     setInteractionId(null);
     setHeroSpriteDataUrl(null);
+    setGuardrails(null);
     setPhase("idle");
     setErrorBanner(null);
+    setProjectionMode(false);
   };
 
   const phaseLabel =
     phase === "wireframe"
       ? "Weaving magical wireframe..."
       : phase === "blooming"
-        ? "Painting storybook world..."
+        ? "Painting luminous story world..."
         : phase === "alive"
-          ? "World alive · Steer it anytime"
-          : "Ready for a spark of wonder";
+          ? "World alive · Ready to steer"
+          : "18+ Storytime & Classroom Studio";
+
+  const guardrailBadge = (() => {
+    if (!guardrails) return null;
+    if (guardrails.status === "verified") {
+      return {
+        className: "hud-pill hud-pill-safe",
+        icon: <ShieldCheck size={15} />,
+        label: "Wonder Verified",
+      };
+    }
+    if (guardrails.status === "unverified") {
+      return {
+        className: "hud-pill hud-pill-warn",
+        icon: <AlertTriangle size={15} />,
+        label: "Checks Unavailable",
+      };
+    }
+    return {
+      className: "hud-pill hud-pill-flag",
+      icon: <XCircle size={15} />,
+      label: "Check Flagged",
+    };
+  })();
 
   return (
-    <div className="app-shell">
+    <div className={`app-shell ${projectionMode ? "is-projection" : ""}`}>
       <WonderStage
         ref={stageRef}
         blueprint={blueprint}
         phase={phase}
         heroSpriteDataUrl={heroSpriteDataUrl}
-        bloomTrigger={bloomTrigger}
         speaking={speaking}
       />
 
-      <header className="top-hud">
-        <div className="brand-lockup" onClick={handleNewWorld} role="button" tabIndex={0}>
-          <span className="brand-mark">
-            <img src="/brand/wow-emblem-512.png" alt="World of Wonder emblem" />
-          </span>
-          <div>
-            <h1>World of Wonder</h1>
-            <span className="brand-sub">{phaseLabel}</span>
+      {!projectionMode ? (
+        <header className="top-hud">
+          <div
+            className="brand-lockup"
+            onClick={handleNewWorld}
+            role="button"
+            tabIndex={0}
+          >
+            <span className="brand-mark">
+              <img
+                src="/brand/wow-emblem-512.png"
+                alt="World of Wonder emblem"
+              />
+            </span>
+            <div>
+              <h1>World of Wonder</h1>
+              <span className="brand-sub">{phaseLabel}</span>
+            </div>
           </div>
-        </div>
 
-        <div className="top-actions">
-          {guardrails && (
+          <div className="top-actions">
+            {guardrailBadge && (
+              <button
+                type="button"
+                className={guardrailBadge.className}
+                onClick={() => setDrawerOpen(true)}
+                title="Inspect live fail-closed Gemini Decision 2 audit"
+              >
+                {guardrailBadge.icon}
+                <span>{guardrailBadge.label}</span>
+              </button>
+            )}
+
+            {blueprint && (
+              <button
+                type="button"
+                className="hud-pill"
+                onClick={() => setProjectionMode(true)}
+                title="Hide presenter controls for classroom/living-room projection"
+              >
+                <Maximize2 size={14} />
+                <span>Project Stage</span>
+              </button>
+            )}
+
             <button
               type="button"
-              className="hud-pill hud-pill-safe"
+              className="hud-pill"
               onClick={() => setDrawerOpen(true)}
-              title="Inspect live Gemini Decision 2 checks"
             >
-              <ShieldCheck size={15} />
+              <BookOpen size={15} />
               <span>
-                {guardrails.allPassed ? "Wonder Verified" : "Review Notes"}
+                Presenter Notes
+                {chapters.length > 0 ? ` (${chapters.length})` : ""}
               </span>
             </button>
-          )}
+          </div>
+        </header>
+      ) : (
+        <button
+          type="button"
+          className="exit-projection-btn"
+          onClick={() => setProjectionMode(false)}
+          title="Return to Presenter Studio (Esc)"
+        >
+          <Minimize2 size={15} />
+          <span>Exit Projection</span>
+        </button>
+      )}
 
-          <button
-            type="button"
-            className="hud-pill"
-            onClick={() => setDrawerOpen(true)}
-          >
-            <BookOpen size={15} />
-            <span>
-              Grown-Up Corner
-              {chapters.length > 0 ? ` (${chapters.length})` : ""}
-            </span>
-          </button>
-        </div>
-      </header>
-
-      {health && !health.gemini.configured && (
+      {health && !health.gemini.configured && !projectionMode && (
         <div className="setup-warning">
           <strong>GEMINI_API_KEY not set yet:</strong> Follow{" "}
           <code>GOOGLE_SETUP_GUIDE.md</code> and add your key to{" "}
@@ -290,9 +461,11 @@ export function App() {
         </div>
       )}
 
-      {errorBanner && <div className="error-toast">{errorBanner}</div>}
+      {errorBanner && !projectionMode && (
+        <div className="error-toast">{errorBanner}</div>
+      )}
 
-      {!blueprint && phase === "idle" && (
+      {!blueprint && phase === "idle" && !projectionMode && (
         <div className="hero-welcome">
           <div className="welcome-emblem-wrap">
             <img
@@ -302,14 +475,15 @@ export function App() {
             />
           </div>
           <div className="welcome-badge">
-            <Sparkles size={14} /> Powered by Gemini Helium · Decision 2 · Nano
-            Banana 3
+            <Sparkles size={14} /> 18+ Storytime & Classroom Authoring Studio ·
+            Gemini Helium · Decision 2 · Flash TTS
           </div>
-          <h2>What are you wondering about right now?</h2>
+          <h2>Build a living story world in real time.</h2>
           <p>
-            Ask a question, share a wild &ldquo;what if,&rdquo; or hold up
-            something you found. Watch a glowing wireframe bloom into your own
-            living storybook world.
+            For parents, teachers, librarians, and presenters (18+): turn any
+            question, &ldquo;what-if,&rdquo; or real-world specimen into an
+            expanding wireframe that blooms into a projected 3D storybook scene
+            and printable STEAM packet.
           </p>
         </div>
       )}
@@ -320,6 +494,7 @@ export function App() {
           busy={busy}
           muted={muted}
           speaking={speaking}
+          projectionMode={projectionMode}
           onToggleMute={handleToggleMute}
           onReplayNarration={handleReplay}
           onMutate={(chip) =>
@@ -328,12 +503,16 @@ export function App() {
         />
       )}
 
-      <SparkBar
-        busy={busy}
-        hasWorld={Boolean(blueprint)}
-        sparks={sparks}
-        onSparkSubmit={handleSpark}
-      />
+      {!projectionMode && (
+        <SparkBar
+          busy={busy}
+          hasWorld={Boolean(blueprint)}
+          audiencePreset={audiencePreset}
+          onAudiencePresetChange={setAudiencePreset}
+          sparks={sparks}
+          onSparkSubmit={handleSpark}
+        />
+      )}
 
       <GrownUpDrawer
         open={drawerOpen}

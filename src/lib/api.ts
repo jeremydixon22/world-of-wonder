@@ -1,4 +1,5 @@
 import type {
+  GuardrailAudit,
   WonderSparkPreset,
   WorldBlueprint,
   WorldGenerateRequest,
@@ -8,6 +9,7 @@ import type {
 export interface HealthResponse {
   ok: boolean;
   service: string;
+  operatorPolicy: string;
   gemini: {
     configured: boolean;
     models: {
@@ -15,11 +17,29 @@ export interface HealthResponse {
       decision: string;
       image: string | null;
       tts: string | null;
-      live: string;
       transcribe: string;
     };
   };
   timestamp: string;
+}
+
+export class WorldApiError extends Error {
+  readonly status: number;
+  readonly refused?: boolean;
+  readonly guardrails?: GuardrailAudit;
+
+  constructor(
+    message: string,
+    status: number,
+    refused?: boolean,
+    guardrails?: GuardrailAudit,
+  ) {
+    super(message);
+    this.name = "WorldApiError";
+    this.status = status;
+    this.refused = refused;
+    this.guardrails = guardrails;
+  }
 }
 
 export async function fetchHealth(): Promise<HealthResponse> {
@@ -30,6 +50,7 @@ export async function fetchHealth(): Promise<HealthResponse> {
 
 export async function fetchSparks(): Promise<{
   sparks: WonderSparkPreset[];
+  operatorNotice: string;
 }> {
   const res = await fetch("/api/sparks");
   if (!res.ok) throw new Error(`Failed to fetch sparks (${res.status})`);
@@ -38,20 +59,30 @@ export async function fetchSparks(): Promise<{
 
 export async function generateWorld(
   payload: WorldGenerateRequest,
+  signal?: AbortSignal,
 ): Promise<WorldGenerateResponse> {
   const res = await fetch("/api/world/generate", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
+    signal,
   });
   const data = await res.json();
   if (!res.ok) {
-    throw new Error(data?.error || `World generation failed (${res.status})`);
+    throw new WorldApiError(
+      data?.error || `World generation failed (${res.status})`,
+      res.status,
+      data?.refused,
+      data?.guardrails,
+    );
   }
   return data;
 }
 
-export async function fetchWorldNarration(blueprint: WorldBlueprint): Promise<{
+export async function fetchWorldNarration(
+  blueprint: WorldBlueprint,
+  signal?: AbortSignal,
+): Promise<{
   audioBase64: string | null;
   mimeType: string | null;
   modelUsed: string | null;
@@ -61,12 +92,18 @@ export async function fetchWorldNarration(blueprint: WorldBlueprint): Promise<{
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ blueprint }),
+    signal,
   });
-  if (!res.ok) return { audioBase64: null, mimeType: null, modelUsed: null, latencyMs: null };
+  if (!res.ok) {
+    return { audioBase64: null, mimeType: null, modelUsed: null, latencyMs: null };
+  }
   return res.json();
 }
 
-export async function fetchWorldSprite(blueprint: WorldBlueprint): Promise<{
+export async function fetchWorldSprite(
+  blueprint: WorldBlueprint,
+  signal?: AbortSignal,
+): Promise<{
   dataUrl: string | null;
   modelUsed: string | null;
   latencyMs: number | null;
@@ -75,6 +112,7 @@ export async function fetchWorldSprite(blueprint: WorldBlueprint): Promise<{
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ blueprint }),
+    signal,
   });
   if (!res.ok) return { dataUrl: null, modelUsed: null, latencyMs: null };
   return res.json();
@@ -92,19 +130,6 @@ export async function transcribeAudio(
   const data = await res.json();
   if (!res.ok) {
     throw new Error(data?.error || `Transcription failed (${res.status})`);
-  }
-  return data;
-}
-
-export async function requestLiveToken(): Promise<{
-  token: string;
-  model: string;
-  expireTime: string;
-}> {
-  const res = await fetch("/api/live-token", { method: "POST" });
-  const data = await res.json();
-  if (!res.ok) {
-    throw new Error(data?.error || `Live token request failed (${res.status})`);
   }
   return data;
 }

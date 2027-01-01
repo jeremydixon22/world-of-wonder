@@ -1,0 +1,233 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  buildAuditPayload,
+  buildWorldUserInstructions,
+  evaluateDecisionRubrics,
+  normalizeBlueprint,
+} from "../gemini.js";
+import { createApp } from "../index.js";
+import {
+  createRateLimiter,
+  extractClientKey,
+  isOriginAllowed,
+} from "../security.js";
+
+const SAMPLE_BLUEPRINT = normalizeBlueprint({
+  title: "The Sunlit Pinecone Hall",
+  subject: "Pinecone scales",
+  sparkKind: "imagination",
+  biome: "canopy_grove",
+  skyMood: "golden_hour",
+  weather: "gentle_rain",
+  storyBeat: {
+    narration:
+      "Warm mist drifts between tall pine trunks as raindrops tap the curved scales of a giant pinecone.",
+    observedSummary: "Pinecone scales close tightly when damp.",
+    imaginedTwist: "Tiny woodland beetles shelter inside cozy wooden balconies.",
+    wonderQuestion: "What might happen when dry sunshine returns?",
+  },
+  mutationChips: [
+    "Bring warm morning sunshine",
+    "Zoom inside the wooden scales",
+    "Watch under twilight stars",
+  ],
+  artPrompt:
+    "Glowing post-rain pinecone lantern cottage isolated on transparent alpha background.",
+});
+
+test("fail-closed: guardrail returns unverified when both Decision API and fallback fail", async () => {
+  const { audit, modelUsed } = await evaluateDecisionRubrics(SAMPLE_BLUEPRINT, {
+    async runDecisionsApi() {
+      throw new Error("503 service unavailable");
+    },
+    async runFallbackModel() {
+      throw new Error("429 quota exhausted");
+    },
+  });
+
+  assert.equal(modelUsed, null);
+  assert.equal(audit.status, "unverified");
+  assert.equal(audit.allPassed, false);
+  assert.equal(audit.checks.length, 3);
+  for (const chk of audit.checks) {
+    assert.equal(chk.status, "unverified");
+    assert.equal(chk.passed, false);
+    assert.equal(chk.confidence, null);
+  }
+});
+
+test("fail-closed: missing Decision API answer marks rubric unverified instead of passing", async () => {
+  const { audit } = await evaluateDecisionRubrics(SAMPLE_BLUEPRINT, {
+    async runDecisionsApi() {
+      return {
+        audience_safe: { type: "noul", noul: 0.99, confidence: 0.99 },
+        wonder_over_lecture: { type: "noul", noul: 0.95, confidence: 0.95 },
+        // epistemic_honesty intentionally omitted
+      };
+    },
+    async runFallbackModel() {
+      return "YES";
+    },
+  });
+
+  assert.equal(audit.status, "unverified");
+  assert.equal(audit.allPassed, false);
+  const missing = audit.checks.find((c) => c.id === "epistemic_honesty");
+  assert.equal(missing?.status, "unverified");
+  assert.equal(missing?.passed, false);
+});
+
+test("verified: all three calibrated Decision API checks pass cleanly", async () => {
+  const { audit, modelUsed } = await evaluateDecisionRubrics(SAMPLE_BLUEPRINT, {
+    async runDecisionsApi() {
+      return {
+        audience_safe: { type: "noul", noul: 0.99, confidence: 0.99 },
+        wonder_over_lecture: { type: "noul", noul: 0.94, confidence: 0.94 },
+        epistemic_honesty: { type: "noul", noul: 0.96, confidence: 0.96 },
+      };
+    },
+    async runFallbackModel() {
+      throw new Error("should not be called");
+    },
+  });
+
+  assert.equal(modelUsed, "gemini-decision-2");
+  assert.equal(audit.status, "verified");
+  assert.equal(audit.allPassed, true);
+  assert.ok(audit.checks.every((c) => c.status === "passed" && c.passed));
+});
+
+test("flagged: explicit safety failure sets flagged status", async () => {
+  const { audit } = await evaluateDecisionRubrics(SAMPLE_BLUEPRINT, {
+    async runDecisionsApi() {
+      return {
+        audience_safe: { type: "noul", noul: 0.08, confidence: 0.92 },
+        wonder_over_lecture: { type: "noul", noul: 0.91, confidence: 0.91 },
+        epistemic_honesty: { type: "noul", noul: 0.89, confidence: 0.89 },
+      };
+    },
+    async runFallbackModel() {
+      return "NO";
+    },
+  });
+
+  assert.equal(audit.status, "flagged");
+  assert.equal(audit.allPassed, false);
+  const safe = audit.checks.find((c) => c.id === "audience_safe");
+  assert.equal(safe?.status, "failed");
+  assert.equal(safe?.passed, false);
+});
+
+test("audit payload covers mutationChips and artPrompt alongside narration", () => {
+  const { payloadSummary, coveredFields } = buildAuditPayload(SAMPLE_BLUEPRINT);
+  assert.ok(coveredFields.includes("mutationChips"));
+  assert.ok(coveredFields.includes("artPrompt"));
+  assert.ok(payloadSummary.includes("Bring warm morning sunshine"));
+  assert.ok(payloadSummary.includes("pinecone lantern cottage"));
+});
+
+test("story continuity: mutation prompt carries forward previous narration and epistemic context", () => {
+  const prompt = buildWorldUserInstructions({
+    prompt: "Bring warm morning sunshine",
+    sparkKind: "mutation",
+    previousBlueprint: SAMPLE_BLUEPRINT,
+  });
+  assert.ok(prompt.includes(SAMPLE_BLUEPRINT.storyBeat.narration));
+  assert.ok(prompt.includes(SAMPLE_BLUEPRINT.storyBeat.observedSummary));
+  assert.ok(prompt.includes(SAMPLE_BLUEPRINT.storyBeat.imaginedTwist));
+  assert.ok(prompt.includes(SAMPLE_BLUEPRINT.storyBeat.wonderQuestion));
+});
+
+test("rate limiter ignores spoofed X-Forwarded-For unless trustProxy is enabled and enforces global cap", () => {
+  const untrustedKeyA = extractClientKey({
+    trustProxy: false,
+    xForwardedFor: "1.2.3.4",
+    socketRemoteAddress: "10.0.0.5",
+  });
+  const untrustedKeyB = extractClientKey({
+    trustProxy: false,
+    xForwardedFor: "9.8.7.6",
+    socketRemoteAddress: "10.0.0.5",
+  });
+  assert.equal(untrustedKeyA, "10.0.0.5");
+  assert.equal(untrustedKeyB, "10.0.0.5");
+
+  const trustedKey = extractClientKey({
+    trustProxy: true,
+    cfConnectingIp: "203.0.113.42",
+    xForwardedFor: "1.2.3.4",
+    socketRemoteAddress: "10.0.0.5",
+  });
+  assert.equal(trustedKey, "203.0.113.42");
+
+  const limiter = createRateLimiter({
+    trustProxy: false,
+    defaultMaxPerMinute: 2,
+    mediaMaxPerMinute: 1,
+    globalMaxPerMinute: 3,
+  });
+
+  const t0 = 1_000_000;
+  assert.equal(limiter.check({ clientKey: "ip1", tier: "media", now: t0 }).allowed, true);
+  assert.equal(limiter.check({ clientKey: "ip1", tier: "media", now: t0 + 10 }).allowed, false);
+  assert.equal(limiter.check({ clientKey: "ip2", tier: "default", now: t0 + 20 }).allowed, true);
+  assert.equal(limiter.check({ clientKey: "ip3", tier: "default", now: t0 + 30 }).allowed, true);
+  const globalHit = limiter.check({ clientKey: "ip4", tier: "default", now: t0 + 40 });
+  assert.equal(globalHit.allowed, false);
+  assert.equal(globalHit.reason, "global_limit");
+});
+
+test("CORS origin check blocks third-party sites in production and allows same-host / allow-list", async () => {
+  assert.equal(
+    isOriginAllowed({
+      origin: "https://evil-drainer.example",
+      host: "worldofwonder.world",
+      nodeEnv: "production",
+    }),
+    false,
+  );
+  assert.equal(
+    isOriginAllowed({
+      origin: "https://worldofwonder.world",
+      host: "worldofwonder.world",
+      nodeEnv: "production",
+    }),
+    true,
+  );
+  assert.equal(
+    isOriginAllowed({
+      origin: "https://preview.worldofwonder.world",
+      host: "api.worldofwonder.world",
+      allowedOriginsEnv: "https://preview.worldofwonder.world",
+      nodeEnv: "production",
+    }),
+    true,
+  );
+
+  // End-to-end Hono app verification
+  const prevEnv = process.env.NODE_ENV;
+  process.env.NODE_ENV = "production";
+  try {
+    const app = createApp();
+    const blocked = await app.request("https://worldofwonder.world/api/world/sprite", {
+      method: "POST",
+      headers: {
+        Origin: "https://evil-drainer.example",
+        Host: "worldofwonder.world",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({}),
+    });
+    assert.equal(blocked.status, 403);
+
+    const health = await app.request("https://worldofwonder.world/api/health", {
+      headers: { Host: "worldofwonder.world" },
+    });
+    assert.equal(health.status, 200);
+    const body = (await health.json()) as { operatorPolicy?: string };
+    assert.ok(body.operatorPolicy?.includes("18+"));
+  } finally {
+    process.env.NODE_ENV = prevEnv;
+  }
+});

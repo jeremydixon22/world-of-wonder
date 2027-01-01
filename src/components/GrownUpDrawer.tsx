@@ -1,4 +1,5 @@
 import {
+  AlertTriangle,
   BookOpen,
   CheckCircle2,
   Cpu,
@@ -7,6 +8,7 @@ import {
   X,
   XCircle,
 } from "lucide-react";
+import { OPERATOR_AGE_NOTICE } from "../../shared/principles";
 import type {
   GuardrailAudit,
   WorldBlueprint,
@@ -46,60 +48,64 @@ export function GrownUpDrawer({
       <aside
         className="grownup-drawer"
         onClick={(e) => e.stopPropagation()}
-        aria-label="Grown-Up Corner"
+        aria-label="Presenter & Educator Studio"
       >
         <div className="drawer-header">
           <div>
-            <span className="drawer-eyebrow">Parent & Educator Companion</span>
-            <h3>Grown-Up Corner</h3>
+            <span className="drawer-eyebrow">
+              18+ Presenter & Educator Companion
+            </span>
+            <h3>Presenter Notes</h3>
           </div>
           <button
             type="button"
             className="icon-btn-subtle"
             onClick={onClose}
-            aria-label="Close Grown-Up Corner"
+            aria-label="Close Presenter Notes"
           >
             <X size={18} />
           </button>
         </div>
 
+        <div className="operator-policy-box">{OPERATOR_AGE_NOTICE}</div>
+
         {!blueprint ? (
           <div className="drawer-empty">
             <BookOpen size={28} />
             <p>
-              Once a child sparks a world, explicit STEAM concepts, a 5-minute
-              safe offline hands-on activity, and live Gemini Decision 2 safety
-              & epistemic checks appear quietly here—keeping the story spell
-              unbroken.
+              Create a story world to view explicit STEAM teaching seeds, a
+              5-minute safe offline classroom/home activity, live fail-closed
+              Gemini Decision 2 audit checks, and your printable Storytime
+              Packet.
             </p>
           </div>
         ) : (
           <div className="drawer-body">
             <section className="drawer-section">
-              <h4>STEAM Seeds Surfaced</h4>
+              <h4>STEAM Teaching Seeds</h4>
               <div className="tag-cloud">
-                {blueprint.grownUpNotes.steamConcepts.map((c) => (
+                {blueprint.presenterNotes.steamConcepts.map((c) => (
                   <span key={c} className="steam-tag">
                     {c}
                   </span>
                 ))}
               </div>
               <p className="epistemic-note">
-                <strong>Epistemic Note:</strong>{" "}
-                {blueprint.grownUpNotes.epistemicNote}
+                <strong>Epistemic Facilitation Note:</strong>{" "}
+                {blueprint.presenterNotes.epistemicNote}
               </p>
             </section>
 
             <section className="drawer-section activity-box">
               <h4>
-                Try Offline: {blueprint.grownUpNotes.offlineActivityTitle}
+                Offline Activity: {blueprint.presenterNotes.offlineActivityTitle}
               </h4>
               <p className="materials-line">
                 <strong>Safe Everyday Materials:</strong>{" "}
-                {blueprint.grownUpNotes.offlineMaterials.join(", ")}
+                {blueprint.presenterNotes.offlineMaterials.join(", ")}
               </p>
               <ol className="activity-steps">
-                {blueprint.grownUpNotes.offlineSteps.map((step, i) => (
+                {blueprint.presenterNotes.offlineSteps.map((step, i) => (
                   <li key={i}>{step}</li>
                 ))}
               </ol>
@@ -108,15 +114,33 @@ export function GrownUpDrawer({
             {guardrails && (
               <section className="drawer-section audit-box">
                 <div className="audit-header">
-                  <ShieldCheck size={16} />
-                  <h4>Live Gemini Decision Gate</h4>
-                  <span className="model-pill">{guardrails.model}</span>
+                  {guardrails.status === "verified" ? (
+                    <ShieldCheck size={16} className="pass-icon" />
+                  ) : guardrails.status === "unverified" ? (
+                    <AlertTriangle size={16} className="warn-icon" />
+                  ) : (
+                    <XCircle size={16} className="fail-icon" />
+                  )}
+                  <h4>
+                    Guardrail Audit (
+                    {guardrails.status === "verified"
+                      ? "Verified"
+                      : guardrails.status === "unverified"
+                        ? "Checks Unavailable"
+                        : "Flagged"}
+                    )
+                  </h4>
+                  <span className="model-pill">
+                    {guardrails.model || "unavailable"}
+                  </span>
                 </div>
                 <ul className="audit-list">
                   {guardrails.checks.map((chk) => (
                     <li key={chk.id}>
-                      {chk.passed ? (
+                      {chk.status === "passed" ? (
                         <CheckCircle2 size={15} className="pass-icon" />
+                      ) : chk.status === "unverified" ? (
+                        <AlertTriangle size={15} className="warn-icon" />
                       ) : (
                         <XCircle size={15} className="fail-icon" />
                       )}
@@ -127,6 +151,9 @@ export function GrownUpDrawer({
                     </li>
                   ))}
                 </ul>
+                <p className="coverage-line">
+                  Audited fields: {guardrails.coveredFields.join(", ")}
+                </p>
               </section>
             )}
 
@@ -160,7 +187,7 @@ export function GrownUpDrawer({
             >
               <Printer size={16} />
               <span>
-                Print Storybook Keepsake ({chapters.length}{" "}
+                Print Storytime Packet ({chapters.length}{" "}
                 {chapters.length === 1 ? "chapter" : "chapters"})
               </span>
             </button>

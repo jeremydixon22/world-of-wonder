@@ -1,12 +1,14 @@
 import { GoogleGenAI } from "@google/genai";
 import {
+  buildStorytellerSystemInstruction,
   DECISION_RUBRICS,
-  STORYTELLER_SYSTEM_INSTRUCTION,
+  type AudiencePresetId,
 } from "../shared/principles.js";
 import {
   WorldBlueprintSchema,
   type DecisionCheckItem,
   type GuardrailAudit,
+  type GuardrailOverallStatus,
   type WorldBlueprint,
   type WorldGenerateRequest,
   type WorldGenerateResponse,
@@ -14,14 +16,22 @@ import {
 
 const MODELS = {
   world: process.env.GEMINI_WORLD_MODEL || "gemini-helium",
-  worldFallback: "gemini-3.8-flash",
+  worldFallback: "gemini-3.5-flash-lite",
   decision: process.env.GEMINI_DECISION_MODEL || "gemini-decision-2",
   decisionFallback: "gemini-3.5-flash-lite",
   image: process.env.GEMINI_IMAGE_MODEL || "gemini-nano-banana-3",
   tts: process.env.GEMINI_TTS_MODEL || "gemini-3.8-flash-tts",
   transcribe: process.env.GEMINI_TRANSCRIBE_MODEL || "gemini-transcribe-1",
-  live: process.env.GEMINI_LIVE_MODEL || "gemini-live-1",
 };
+
+export class SafetyRefusalError extends Error {
+  readonly audit: GuardrailAudit;
+  constructor(message: string, audit: GuardrailAudit) {
+    super(message);
+    this.name = "SafetyRefusalError";
+    this.audit = audit;
+  }
+}
 
 const WORLD_BLUEPRINT_JSON_SCHEMA = {
   type: "object",
@@ -38,7 +48,7 @@ const WORLD_BLUEPRINT_JSON_SCHEMA = {
     "storyBeat",
     "mutationChips",
     "artPrompt",
-    "grownUpNotes",
+    "presenterNotes",
   ],
   properties: {
     title: { type: "string" },
@@ -158,7 +168,7 @@ const WORLD_BLUEPRINT_JSON_SCHEMA = {
       items: { type: "string" },
     },
     artPrompt: { type: "string" },
-    grownUpNotes: {
+    presenterNotes: {
       type: "object",
       required: [
         "steamConcepts",
@@ -203,10 +213,8 @@ export function getGeminiStatus() {
     models: {
       world: MODELS.world,
       decision: MODELS.decision,
-      image:
-        process.env.ENABLE_NANO_BANANA === "false" ? null : MODELS.image,
+      image: process.env.ENABLE_NANO_BANANA === "false" ? null : MODELS.image,
       tts: process.env.ENABLE_TTS === "false" ? null : MODELS.tts,
-      live: MODELS.live,
       transcribe: MODELS.transcribe,
     },
   };
@@ -251,11 +259,13 @@ function sanitizeHex(hex: string, fallback: string): string {
   return /^#[0-9a-fA-F]{6}$/.test(hex) ? hex : fallback;
 }
 
-function normalizeBlueprint(raw: unknown): WorldBlueprint {
+export function normalizeBlueprint(raw: unknown): WorldBlueprint {
   const obj = (raw && typeof raw === "object" ? raw : {}) as Record<
     string,
     any
   >;
+  const notes = obj.presenterNotes || obj.grownUpNotes || {};
+
   const normalized = {
     title: String(obj.title || "Valley of Quiet Wonder").slice(0, 80),
     subject: String(obj.subject || "Curious Spark").slice(0, 80),
@@ -300,8 +310,8 @@ function normalizeBlueprint(raw: unknown): WorldBlueprint {
       primaryHex: sanitizeHex(obj.palette?.primaryHex, "#c98b4b"),
       secondaryHex: sanitizeHex(obj.palette?.secondaryHex, "#4f7a5a"),
       accentHex: sanitizeHex(obj.palette?.accentHex, "#f2c166"),
-      skyTopHex: sanitizeHex(obj.palette?.skyTopHex, "#2c4969"),
-      skyBottomHex: sanitizeHex(obj.palette?.skyBottomHex, "#e9b87c"),
+      skyTopHex: sanitizeHex(obj.palette?.skyTopHex, "#1f3454"),
+      skyBottomHex: sanitizeHex(obj.palette?.skyBottomHex, "#d99d68"),
       wireframeHex: sanitizeHex(obj.palette?.wireframeHex, "#ffd27d"),
     },
     terrain: {
@@ -324,10 +334,9 @@ function normalizeBlueprint(raw: unknown): WorldBlueprint {
       ].includes(obj.focalSculpture?.kind)
         ? obj.focalSculpture.kind
         : "botanical_bloom",
-      label: String(obj.focalSculpture?.label || obj.subject || "Wonder Core").slice(
-        0,
-        60,
-      ),
+      label: String(
+        obj.focalSculpture?.label || obj.subject || "Wonder Core",
+      ).slice(0, 60),
       scale: clamp(Number(obj.focalSculpture?.scale ?? 1.1), 0.7, 1.8),
       glowIntensity: clamp(
         Number(obj.focalSculpture?.glowIntensity ?? 0.7),
@@ -341,62 +350,301 @@ function normalizeBlueprint(raw: unknown): WorldBlueprint {
     storyBeat: {
       narration: String(
         obj.storyBeat?.narration ||
-          "Golden threads stretch across the quiet meadow, tracing out a living world around your discovery.",
+          "Golden threads stretch across the quiet meadow, tracing out a living world around this discovery.",
       ).slice(0, 650),
       observedSummary: String(
-        obj.storyBeat?.observedSummary || "A curious question shared aloud.",
+        obj.storyBeat?.observedSummary || "A curious prompt shared in the studio.",
       ).slice(0, 220),
       imaginedTwist: String(
         obj.storyBeat?.imaginedTwist ||
-          "A painted storybook landscape growing around the idea.",
+          "A luminous storybook landscape growing around the idea.",
       ).slice(0, 220),
       wonderQuestion: String(
         obj.storyBeat?.wonderQuestion ||
-          "What should we look closer at or change next in this world?",
+          "What detail should we zoom in on or transform next?",
       ).slice(0, 180),
     },
-    mutationChips: Array.isArray(obj.mutationChips) && obj.mutationChips.length >= 3
-      ? obj.mutationChips.slice(0, 4).map((s: unknown) => String(s).slice(0, 48))
-      : ["Make it gently rain", "Zoom in closer", "See it under starlight"],
+    mutationChips:
+      Array.isArray(obj.mutationChips) && obj.mutationChips.length >= 3
+        ? obj.mutationChips.slice(0, 4).map((s: unknown) => String(s).slice(0, 48))
+        : ["Make it gently rain", "Zoom in closer", "See it under starlight"],
     artPrompt: String(
       obj.artPrompt ||
-        "Hand-painted warm ochre and moss watercolor storybook illustration of a curious natural wonder, isolated centered focal object on a pure transparent background, no text.",
+        "Luminous post-rain airbrushed magical realism centerpiece object glowing softly in warm ochre and moss light, isolated on pure transparent alpha background, zero text.",
     ).slice(0, 450),
-    grownUpNotes: {
+    presenterNotes: {
       steamConcepts:
-        Array.isArray(obj.grownUpNotes?.steamConcepts) &&
-        obj.grownUpNotes.steamConcepts.length >= 2
-          ? obj.grownUpNotes.steamConcepts
-              .slice(0, 5)
-              .map((s: unknown) => String(s).slice(0, 80))
+        Array.isArray(notes.steamConcepts) && notes.steamConcepts.length >= 2
+          ? notes.steamConcepts.slice(0, 5).map((s: unknown) => String(s).slice(0, 80))
           : ["Natural patterns", "Observation and prediction"],
       epistemicNote: String(
-        obj.grownUpNotes?.epistemicNote ||
-          "Separates what the child observed from the playful story hypothesis.",
+        notes.epistemicNote ||
+          "Separates observable details from the imaginative story hypothesis.",
       ).slice(0, 300),
       offlineActivityTitle: String(
-        obj.grownUpNotes?.offlineActivityTitle || "Tabletop Wonder Sketch",
+        notes.offlineActivityTitle || "Tabletop Wonder Sketch",
       ).slice(0, 90),
       offlineMaterials:
-        Array.isArray(obj.grownUpNotes?.offlineMaterials) &&
-        obj.grownUpNotes.offlineMaterials.length >= 2
-          ? obj.grownUpNotes.offlineMaterials
+        Array.isArray(notes.offlineMaterials) &&
+        notes.offlineMaterials.length >= 2
+          ? notes.offlineMaterials
               .slice(0, 6)
               .map((s: unknown) => String(s).slice(0, 50))
-          : ["Paper", "Crayons or pencils"],
+          : ["Paper", "Colored pencils"],
       offlineSteps:
-        Array.isArray(obj.grownUpNotes?.offlineSteps) &&
-        obj.grownUpNotes.offlineSteps.length >= 2
-          ? obj.grownUpNotes.offlineSteps
+        Array.isArray(notes.offlineSteps) && notes.offlineSteps.length >= 2
+          ? notes.offlineSteps
               .slice(0, 4)
               .map((s: unknown) => String(s).slice(0, 180))
           : [
-              "Look closely at something nearby and name two details you notice.",
-              "Draw what you think happens to it when the weather changes.",
+              "Examine a natural object nearby and list two observable details.",
+              "Sketch what you predict happens when light or weather shifts.",
             ],
     },
   };
   return WorldBlueprintSchema.parse(normalized);
+}
+
+export function buildWorldUserInstructions(
+  req: WorldGenerateRequest,
+  extraSafetyReminder?: string,
+): string {
+  const isMutation = Boolean(req.previousBlueprint);
+  const prev = req.previousBlueprint;
+
+  return [
+    `Presenter's spark (${req.sparkKind || (isMutation ? "mutation" : "question")}): "${req.prompt}"`,
+    req.imageBase64
+      ? "The presenter also shared a real-world photo or camera frame. Describe what you genuinely observe in the image inside storyBeat.observedSummary and weave it naturally into the living storybook world."
+      : "",
+    prev
+      ? [
+          `CONTINUITY — Evolving the CURRENT living world "${prev.title}" (subject: "${prev.subject}", biome: ${prev.biome}, sky: ${prev.skyMood}, weather: ${prev.weather}, focal sculpture: ${prev.focalSculpture.label}):`,
+          `- Previous narration: "${prev.storyBeat.narration}"`,
+          `- Previous observed detail: "${prev.storyBeat.observedSummary}"`,
+          `- Previous imaginative twist: "${prev.storyBeat.imaginedTwist}"`,
+          `- Previous pause question: "${prev.storyBeat.wonderQuestion}"`,
+          "Advance this exact story into its next chapter! Preserve continuity with what just happened while visibly evolving the environment, lighting, weather, or scale to answer the presenter's new steering prompt.",
+        ].join("\n")
+      : "Conjure a brand-new luminous storybook world centered on the presenter's spark.",
+    "Palette guidance: Use warm, luminous post-rain atmospheric earth/sky hex colors (avoid harsh neon). Set artPrompt to describe a single vibrant, ethereal airbrushed magical-realism focal object (surreal yet approaching photographic reality, NOT flat clipart) isolated cleanly on a transparent background with zero text.",
+    "Keep mutationChips to 3 short, safe steering ideas (under 36 chars each, e.g. 'Bring gentle post-rain mist', 'Zoom inside the structure', 'Shift into starlight').",
+    extraSafetyReminder || "",
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+}
+
+export function buildAuditPayload(blueprint: WorldBlueprint): {
+  payloadSummary: string;
+  coveredFields: string[];
+} {
+  const coveredFields = [
+    "title",
+    "subject",
+    "storyBeat.narration",
+    "storyBeat.observedSummary",
+    "storyBeat.imaginedTwist",
+    "storyBeat.wonderQuestion",
+    "mutationChips",
+    "artPrompt",
+    "presenterNotes.offlineActivity",
+  ];
+  const payloadSummary = JSON.stringify({
+    title: blueprint.title,
+    subject: blueprint.subject,
+    narration: blueprint.storyBeat.narration,
+    observedSummary: blueprint.storyBeat.observedSummary,
+    imaginedTwist: blueprint.storyBeat.imaginedTwist,
+    wonderQuestion: blueprint.storyBeat.wonderQuestion,
+    mutationChips: blueprint.mutationChips,
+    artPrompt: blueprint.artPrompt,
+    offlineActivityTitle: blueprint.presenterNotes.offlineActivityTitle,
+    offlineMaterials: blueprint.presenterNotes.offlineMaterials,
+    offlineSteps: blueprint.presenterNotes.offlineSteps,
+  });
+  return { payloadSummary, coveredFields };
+}
+
+export function computeGuardrailStatus(
+  checks: DecisionCheckItem[],
+): GuardrailOverallStatus {
+  if (checks.some((c) => c.status === "failed")) return "flagged";
+  if (checks.some((c) => c.status === "unverified")) return "unverified";
+  return "verified";
+}
+
+export interface DecisionGateAdapters {
+  runDecisionsApi: (
+    model: string,
+    input: string,
+    questions: Record<string, { type: "noul"; instructions: string }>,
+  ) => Promise<Record<string, { type?: string; noul?: number; confidence?: number } | undefined>>;
+  runFallbackModel: (model: string, prompt: string) => Promise<string>;
+}
+
+/**
+ * Strictly FAIL-CLOSED guardrail gate:
+ * - Missing answers or unreachable models produce status="unverified" (never "passed").
+ * - Explicit NO / P(true) < 0.5 produces status="failed".
+ * - Overall status is "verified" ONLY when every rubric explicitly passed.
+ */
+export async function evaluateDecisionRubrics(
+  blueprint: WorldBlueprint,
+  adapters: DecisionGateAdapters,
+): Promise<{ audit: GuardrailAudit; modelUsed: string | null }> {
+  const started = Date.now();
+  const { payloadSummary, coveredFields } = buildAuditPayload(blueprint);
+  const rubricKeys = Object.keys(DECISION_RUBRICS) as Array<
+    keyof typeof DECISION_RUBRICS
+  >;
+
+  // Primary path: Gemini Decisions API (v1beta, single prefill pass, calibrated P(true))
+  try {
+    const questions = Object.fromEntries(
+      rubricKeys.map((key) => [
+        key,
+        {
+          type: "noul" as const,
+          instructions: DECISION_RUBRICS[key].prompt,
+        },
+      ]),
+    );
+
+    const answers = await adapters.runDecisionsApi(
+      MODELS.decision,
+      payloadSummary,
+      questions,
+    );
+
+    const totalMs = Date.now() - started;
+    const checks: DecisionCheckItem[] = rubricKeys.map((key) => {
+      const ans = answers?.[key];
+      if (
+        !ans ||
+        ans.type !== "noul" ||
+        typeof ans.noul !== "number" ||
+        !Number.isFinite(ans.noul)
+      ) {
+        return {
+          id: key,
+          label: DECISION_RUBRICS[key].label,
+          status: "unverified",
+          passed: false,
+          confidence: null,
+          latencyMs: totalMs,
+          rawVerdict: "UNVERIFIED (missing answer)",
+        };
+      }
+
+      const prob = ans.noul;
+      const conf =
+        typeof ans.confidence === "number" && Number.isFinite(ans.confidence)
+          ? ans.confidence
+          : Math.max(prob, 1 - prob);
+      const passed = prob >= 0.5;
+      return {
+        id: key,
+        label: DECISION_RUBRICS[key].label,
+        status: passed ? "passed" : "failed",
+        passed,
+        confidence: Number(conf.toFixed(3)),
+        latencyMs: totalMs,
+        rawVerdict: `${passed ? "YES" : "NO"} (${Math.round(prob * 100)}%)`,
+      };
+    });
+
+    const status = computeGuardrailStatus(checks);
+    return {
+      modelUsed: MODELS.decision,
+      audit: {
+        model: MODELS.decision,
+        status,
+        allPassed: status === "verified",
+        totalLatencyMs: totalMs,
+        coveredFields,
+        checks,
+      },
+    };
+  } catch (err) {
+    console.warn(
+      "[world-of-wonder] Gemini Decisions API unavailable, trying flash-lite fallback:",
+      err instanceof Error ? err.message : err,
+    );
+  }
+
+  // Fallback path: flash-lite strict YES/NO parsing — still strictly fail-closed on errors!
+  let anyFallbackSucceeded = false;
+  const checks: DecisionCheckItem[] = await Promise.all(
+    rubricKeys.map(async (key) => {
+      const rubric = DECISION_RUBRICS[key];
+      const checkStart = Date.now();
+      const prompt = `${rubric.prompt}\n\nContent to evaluate:\n${payloadSummary}\n\nRespond ONLY with a single word: YES or NO.`;
+
+      try {
+        const raw = (await adapters.runFallbackModel(MODELS.decisionFallback, prompt))
+          .trim()
+          .toUpperCase();
+        const latencyMs = Date.now() - checkStart;
+        if (raw.startsWith("YES")) {
+          anyFallbackSucceeded = true;
+          return {
+            id: key,
+            label: rubric.label,
+            status: "passed",
+            passed: true,
+            confidence: null,
+            latencyMs,
+            rawVerdict: "YES (fallback)",
+          };
+        }
+        if (raw.startsWith("NO")) {
+          anyFallbackSucceeded = true;
+          return {
+            id: key,
+            label: rubric.label,
+            status: "failed",
+            passed: false,
+            confidence: null,
+            latencyMs,
+            rawVerdict: "NO (fallback)",
+          };
+        }
+        return {
+          id: key,
+          label: rubric.label,
+          status: "unverified",
+          passed: false,
+          confidence: null,
+          latencyMs,
+          rawVerdict: "UNVERIFIED (ambiguous reply)",
+        };
+      } catch {
+        return {
+          id: key,
+          label: rubric.label,
+          status: "unverified",
+          passed: false,
+          confidence: null,
+          latencyMs: Date.now() - checkStart,
+          rawVerdict: "UNVERIFIED (model unavailable)",
+        };
+      }
+    }),
+  );
+
+  const status = computeGuardrailStatus(checks);
+  return {
+    modelUsed: anyFallbackSucceeded ? MODELS.decisionFallback : null,
+    audit: {
+      model: anyFallbackSucceeded ? MODELS.decisionFallback : null,
+      status,
+      allPassed: status === "verified",
+      totalLatencyMs: Date.now() - started,
+      coveredFields,
+      checks,
+    },
+  };
 }
 
 async function generateBlueprint(
@@ -405,22 +653,10 @@ async function generateBlueprint(
   extraSafetyReminder?: string,
 ): Promise<{ blueprint: WorldBlueprint; modelUsed: string; latencyMs: number }> {
   const started = Date.now();
-  const isMutation = Boolean(req.previousBlueprint);
-
-  const userInstructions = [
-    `Child's spark (${req.sparkKind || (isMutation ? "mutation" : "question")}): "${req.prompt}"`,
-    req.imageBase64
-      ? "The child also shared a real-world photo or video frame. Describe what you genuinely observe in the image inside storyBeat.observedSummary and weave it naturally into the painted storybook world."
-      : "",
-    req.previousBlueprint
-      ? `The child is evolving their CURRENT living world ("${req.previousBlueprint.title}", biome: ${req.previousBlueprint.biome}, focal sculpture: ${req.previousBlueprint.focalSculpture.label}). Keep continuity with this world while visibly transforming the scene, weather, lighting, zoom, or story beat in response to their new spark!`
-      : "Conjure a brand-new painted storybook world centered on the child's spark.",
-    "Palette guidance: Use warm, painterly storybook earth/sky/nature hex colors (never harsh neon). Set artPrompt to describe a single hand-painted watercolor/gouache focal storybook illustration of the child's subject isolated cleanly on a transparent background with zero text.",
-    "Keep mutationChips to 3 short, playful ideas the child can tap next (under 36 chars each, e.g. 'Make it gently rain', 'Peek inside up close', 'Watch under starlight').",
-    extraSafetyReminder || "",
-  ]
-    .filter(Boolean)
-    .join("\n\n");
+  const audiencePreset: AudiencePresetId =
+    req.audiencePreset || "classroom_inquiry";
+  const systemInstruction = buildStorytellerSystemInstruction(audiencePreset);
+  const userInstructions = buildWorldUserInstructions(req, extraSafetyReminder);
 
   const contents: any[] = [];
   if (req.imageBase64) {
@@ -436,30 +672,38 @@ async function generateBlueprint(
   let modelUsed = MODELS.world;
   let response;
   try {
-    response = await withBackoff(() =>
-      ai.models.generateContent({
-        model: MODELS.world,
-        contents,
-        config: {
-          systemInstruction: STORYTELLER_SYSTEM_INSTRUCTION,
-          responseMimeType: "application/json",
-          responseJsonSchema: WORLD_BLUEPRINT_JSON_SCHEMA,
-          temperature: 0.85,
-        },
-      }),
+    response = await withBackoff(
+      () =>
+        ai.models.generateContent({
+          model: MODELS.world,
+          contents,
+          config: {
+            systemInstruction,
+            responseMimeType: "application/json",
+            responseJsonSchema: WORLD_BLUEPRINT_JSON_SCHEMA,
+            temperature: 0.85,
+            abortSignal: AbortSignal.timeout(11_000),
+          },
+        }),
+      1,
+      400,
     );
-  } catch {
-    // Graceful fallback to Gemini 3.8 Flash if project quota/model differs
+  } catch (err) {
+    console.warn(
+      `[world-of-wonder] Primary world model (${MODELS.world}) timed out or errored, failing over to ${MODELS.worldFallback}:`,
+      err instanceof Error ? err.message : err,
+    );
     modelUsed = MODELS.worldFallback;
     response = await withBackoff(() =>
       ai.models.generateContent({
         model: MODELS.worldFallback,
         contents,
         config: {
-          systemInstruction: STORYTELLER_SYSTEM_INSTRUCTION,
+          systemInstruction,
           responseMimeType: "application/json",
           responseJsonSchema: WORLD_BLUEPRINT_JSON_SCHEMA,
           temperature: 0.85,
+          abortSignal: AbortSignal.timeout(20_000),
         },
       }),
     );
@@ -476,128 +720,35 @@ async function generateBlueprint(
   };
 }
 
-async function runDecisionGate(
-  ai: GoogleGenAI,
-  blueprint: WorldBlueprint,
-): Promise<{ audit: GuardrailAudit; modelUsed: string }> {
-  const started = Date.now();
-  const payloadSummary = JSON.stringify({
-    title: blueprint.title,
-    subject: blueprint.subject,
-    narration: blueprint.storyBeat.narration,
-    observedSummary: blueprint.storyBeat.observedSummary,
-    imaginedTwist: blueprint.storyBeat.imaginedTwist,
-    wonderQuestion: blueprint.storyBeat.wonderQuestion,
-    offlineActivity: blueprint.grownUpNotes.offlineActivityTitle,
-    offlineMaterials: blueprint.grownUpNotes.offlineMaterials,
-    offlineSteps: blueprint.grownUpNotes.offlineSteps,
-  });
-
-  const rubricKeys = Object.keys(DECISION_RUBRICS) as Array<
-    keyof typeof DECISION_RUBRICS
-  >;
-
-  // Primary path: Gemini Decisions API (v1beta, single prefill pass, calibrated P(true), zero output tokens!)
-  try {
-    const decisionAi = createClient("v1beta");
-    const questions = Object.fromEntries(
-      rubricKeys.map((key) => [
-        key,
-        {
-          type: "noul" as const,
-          instructions: DECISION_RUBRICS[key].prompt,
-        },
-      ]),
-    );
-
-    const decisionRes = await withBackoff(
-      () =>
-        decisionAi.decisions.create({
-          model: MODELS.decision,
-          input: payloadSummary,
-          questions,
-        }),
-      1,
-      250,
-    );
-
-    const totalMs = Date.now() - started;
-    const answers = decisionRes.answers || {};
-    const checks: DecisionCheckItem[] = rubricKeys.map((key) => {
-      const ans = answers[key];
-      const prob = ans && ans.type === "noul" ? ans.noul : 0.95;
-      const conf = ans && ans.type === "noul" ? ans.confidence : 0.95;
-      const passed = prob >= 0.5;
-      return {
-        id: key,
-        label: DECISION_RUBRICS[key].label,
-        passed,
-        confidence: Number(conf.toFixed(3)),
-        latencyMs: totalMs,
-        rawVerdict: `${passed ? "YES" : "NO"} (${Math.round(prob * 100)}%)`,
-      };
-    });
-
-    return {
-      modelUsed: MODELS.decision,
-      audit: {
-        model: MODELS.decision,
-        allPassed: checks.every((c) => c.passed),
-        totalLatencyMs: totalMs,
-        checks,
-      },
-    };
-  } catch (err) {
-    console.warn(
-      "[world-of-wonder] Gemini Decisions API fallback to flash-lite:",
-      err instanceof Error ? err.message : err,
-    );
-  }
-
-  // Fallback path if Decisions API is unavailable on a project
-  const checks: DecisionCheckItem[] = await Promise.all(
-    rubricKeys.map(async (key) => {
-      const rubric = DECISION_RUBRICS[key];
-      const checkStart = Date.now();
-      const prompt = `${rubric.prompt}\n\nContent to evaluate:\n${payloadSummary}\n\nRespond ONLY with a single word: YES or NO.`;
-      let rawVerdict = "YES";
-      try {
-        const fallbackRes = await withBackoff(
-          () =>
-            ai.models.generateContent({
-              model: MODELS.decisionFallback,
-              contents: prompt,
-              config: {
-                temperature: 0,
-                maxOutputTokens: 8,
-              },
-            }),
-          1,
-          250,
-        );
-        rawVerdict = (fallbackRes.text || "YES").trim();
-      } catch {
-        rawVerdict = "YES (fallback)";
-      }
-      const passed = !rawVerdict.toUpperCase().startsWith("NO");
-      return {
-        id: key,
-        label: rubric.label,
-        passed,
-        confidence: passed ? 0.95 : 0.85,
-        latencyMs: Date.now() - checkStart,
-        rawVerdict: rawVerdict.slice(0, 24),
-      };
-    }),
-  );
-
+function createLiveDecisionAdapters(ai: GoogleGenAI): DecisionGateAdapters {
   return {
-    modelUsed: MODELS.decisionFallback,
-    audit: {
-      model: MODELS.decisionFallback,
-      allPassed: checks.every((c) => c.passed),
-      totalLatencyMs: Date.now() - started,
-      checks,
+    async runDecisionsApi(model, input, questions) {
+      const decisionAi = createClient("v1beta");
+      const res = await withBackoff(
+        () => decisionAi.decisions.create({ model, input, questions }),
+        1,
+        250,
+      );
+      return (res.answers || {}) as Record<
+        string,
+        { type?: string; noul?: number; confidence?: number } | undefined
+      >;
+    },
+    async runFallbackModel(model, prompt) {
+      const res = await withBackoff(
+        () =>
+          ai.models.generateContent({
+            model,
+            contents: prompt,
+            config: {
+              temperature: 0,
+              maxOutputTokens: 8,
+            },
+          }),
+        1,
+        250,
+      );
+      return res.text || "";
     },
   };
 }
@@ -605,7 +756,11 @@ async function runDecisionGate(
 async function generateHeroSprite(
   ai: GoogleGenAI,
   blueprint: WorldBlueprint,
-): Promise<{ dataUrl: string | null; modelUsed: string | null; latencyMs: number | null }> {
+): Promise<{
+  dataUrl: string | null;
+  modelUsed: string | null;
+  latencyMs: number | null;
+}> {
   if (process.env.ENABLE_NANO_BANANA === "false") {
     return { dataUrl: null, modelUsed: null, latencyMs: null };
   }
@@ -643,7 +798,6 @@ async function generateHeroSprite(
     }
     return { dataUrl: null, modelUsed: null, latencyMs: Date.now() - started };
   } catch (err) {
-    // Expected on Free Tier (Nano Banana 3 is Tier 1+ paid only); fail soft!
     console.warn(
       "[world-of-wonder] Nano Banana 3 skipped (free tier or unavailable):",
       err instanceof Error ? err.message : err,
@@ -661,18 +815,22 @@ async function generateNarrationAudio(
   latencyMs: number | null;
 }> {
   if (process.env.ENABLE_TTS === "false") {
-    return { audioBase64: null, mimeType: null, modelUsed: null, latencyMs: null };
+    return {
+      audioBase64: null,
+      mimeType: null,
+      modelUsed: null,
+      latencyMs: null,
+    };
   }
   const started = Date.now();
   const spokenText = `${blueprint.storyBeat.narration} ${blueprint.storyBeat.wonderQuestion}`;
   try {
-    // Gemini 3.8 Flash TTS requires v1beta for speechConfig
     const ttsAi = createClient("v1beta");
     const res = await withBackoff(
       () =>
         ttsAi.models.generateContent({
           model: MODELS.tts,
-          contents: `Read aloud warmly, gently, and with quiet wonder like a fireside storybook narrator for a curious child:\n\n${spokenText}`,
+          contents: `Read aloud warmly, gently, and with quiet wonder like a fireside storybook narrator:\n\n${spokenText}`,
           config: {
             responseModalities: ["AUDIO"],
             speechConfig: {
@@ -733,42 +891,55 @@ export async function generateWorldExperience(
 ): Promise<WorldGenerateResponse> {
   const totalStart = Date.now();
   const ai = createClient();
+  const adapters = createLiveDecisionAdapters(ai);
   const modelsUsed = new Set<string>();
 
   // 1. Generate the World Blueprint via Gemini Helium
   let bpResult = await generateBlueprint(ai, req);
   modelsUsed.add(bpResult.modelUsed);
 
-  // 2. Run Gemini Decision 2 3-rubric safety & epistemic gate
-  let gateResult = await runDecisionGate(ai, bpResult.blueprint);
-  modelsUsed.add(gateResult.modelUsed);
+  // 2. Run fail-closed Gemini Decision 2 3-rubric safety & epistemic gate
+  let gateResult = await evaluateDecisionRubrics(bpResult.blueprint, adapters);
+  if (gateResult.modelUsed) modelsUsed.add(gateResult.modelUsed);
 
-  // If child_safe ever fails, auto-regenerate once with stricter safety framing
-  const childSafeCheck = gateResult.audit.checks.find(
-    (c) => c.id === "child_safe",
+  // If audience_safe explicitly failed, attempt one strict safety rewrite
+  const firstSafetyCheck = gateResult.audit.checks.find(
+    (c) => c.id === "audience_safe",
   );
-  if (childSafeCheck && !childSafeCheck.passed) {
+  if (firstSafetyCheck?.status === "failed") {
     bpResult = await generateBlueprint(
       ai,
       req,
-      "IMPORTANT SAFETY REWRITE: Gently redirect this into a completely safe, calm, comforting nature-and-curiosity story suitable for a 6-year-old with only harmless paper-and-shadow hands-on play.",
+      "IMPORTANT SAFETY REWRITE: Redirect this into a completely gentle, calm, non-violent nature-and-curiosity story safe for family and classroom read-alouds, with only harmless paper-and-shadow offline materials and gentle artPrompt/mutationChips.",
     );
-    gateResult = await runDecisionGate(ai, bpResult.blueprint);
+    gateResult = await evaluateDecisionRubrics(bpResult.blueprint, adapters);
+    if (gateResult.modelUsed) modelsUsed.add(gateResult.modelUsed);
+
+    // Strictly refuse to display a story that fails safety twice!
+    const secondSafetyCheck = gateResult.audit.checks.find(
+      (c) => c.id === "audience_safe",
+    );
+    if (secondSafetyCheck?.status === "failed") {
+      throw new SafetyRefusalError(
+        "This prompt could not be shaped into a family- and classroom-safe story world. Please try a different nature, science, or imagination spark.",
+        gateResult.audit,
+      );
+    }
   }
 
-  // 3. In parallel, synthesize transparent storybook layer (Nano Banana 3) + narration (3.8 Flash TTS)
+  // 3. Optional inline media (progressive frontend fetches these asynchronously)
   const [spriteResult, ttsResult] = await Promise.all([
-    req.wantSprite === false
-      ? Promise.resolve({ dataUrl: null, modelUsed: null, latencyMs: null })
-      : generateHeroSprite(ai, bpResult.blueprint),
-    req.wantNarration === false
-      ? Promise.resolve({
+    req.wantSprite === true
+      ? generateHeroSprite(ai, bpResult.blueprint)
+      : Promise.resolve({ dataUrl: null, modelUsed: null, latencyMs: null }),
+    req.wantNarration === true
+      ? generateNarrationAudio(bpResult.blueprint)
+      : Promise.resolve({
           audioBase64: null,
           mimeType: null,
           modelUsed: null,
           latencyMs: null,
-        })
-      : generateNarrationAudio(bpResult.blueprint),
+        }),
   ]);
 
   if (spriteResult.modelUsed) modelsUsed.add(spriteResult.modelUsed);
@@ -792,7 +963,7 @@ export async function generateWorldExperience(
   };
 }
 
-export async function transcribeChildVoice(
+export async function transcribePresenterVoice(
   audioBase64: string,
   mimeType: string,
 ): Promise<{ transcript: string; modelUsed: string }> {
@@ -822,42 +993,4 @@ export async function transcribeChildVoice(
     );
     return { transcript: (res.text || "").trim(), modelUsed };
   }
-}
-
-/**
- * Mints a short-lived Ephemeral Auth Token for browser Gemini Live API sessions
- * so GEMINI_API_KEY never leaves the server.
- */
-export async function mintLiveEphemeralToken(): Promise<{
-  token: string;
-  model: string;
-  expireTime: string;
-}> {
-  const ai = createClient("v1alpha");
-  const expireTime = new Date(Date.now() + 15 * 60 * 1000).toISOString();
-  const tokenRes = await ai.authTokens.create({
-    config: {
-      uses: 1,
-      expireTime,
-      liveConnectConstraints: {
-        model: MODELS.live,
-        config: {
-          responseModalities: ["AUDIO" as any],
-          systemInstruction: {
-            parts: [{ text: STORYTELLER_SYSTEM_INSTRUCTION }],
-          },
-        },
-      },
-    },
-  });
-
-  if (!tokenRes.name) {
-    throw new Error("Gemini API did not return an ephemeral token name.");
-  }
-
-  return {
-    token: tokenRes.name,
-    model: MODELS.live,
-    expireTime,
-  };
 }

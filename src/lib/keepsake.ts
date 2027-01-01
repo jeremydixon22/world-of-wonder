@@ -17,53 +17,60 @@ function escapeHtml(text: string): string {
 }
 
 /**
- * Opens a clean, print-ready Storybook Keepsake page that families or
- * educators can print or Save as PDF directly from the browser.
+ * Opens a clean, print-ready Storytime & Activity Packet that parents,
+ * educators, or librarians can print or Save as PDF directly from the browser.
  */
 export function openPrintableKeepsake(chapters: KeepsakeChapter[]): void {
   if (chapters.length === 0) return;
-  const win = window.open("", "_blank", "width=900,height=740");
+  const win = window.open("", "_blank", "width=920,height=760");
   if (!win) return;
 
   const pagesHtml = chapters
     .map((ch, idx) => {
       const bp = ch.blueprint;
-      const img = ch.stageSnapshotDataUrl || ch.heroSpriteDataUrl;
+      const stageImg = ch.stageSnapshotDataUrl;
+      const spriteImg = ch.heroSpriteDataUrl;
+      const artHtml =
+        stageImg && spriteImg
+          ? `<div class="art-grid">
+               <img class="stage-img" src="${stageImg}" alt="${escapeHtml(bp.title)} 3D scene" />
+               <img class="sprite-img" src="${spriteImg}" alt="${escapeHtml(bp.subject)} illustration" />
+             </div>`
+          : stageImg || spriteImg
+            ? `<div class="art"><img src="${stageImg || spriteImg}" alt="${escapeHtml(bp.title)}" /></div>`
+            : "";
+
       return `
         <section class="page">
           <div class="meta">Chapter ${idx + 1} · ${escapeHtml(bp.subject)}</div>
           <h2>${escapeHtml(bp.title)}</h2>
-          ${
-            img
-              ? `<div class="art"><img src="${img}" alt="${escapeHtml(bp.title)}" /></div>`
-              : ""
-          }
+          ${artHtml}
           <p class="narration">${escapeHtml(bp.storyBeat.narration)}</p>
-          <p class="wonder"><strong>Our Wonder Question:</strong> ${escapeHtml(
+          <p class="wonder"><strong>Pause &amp; Discussion Prompt:</strong> ${escapeHtml(
             bp.storyBeat.wonderQuestion,
           )}</p>
           <div class="split">
             <div class="box">
-              <h4>What We Noticed</h4>
+              <h4>Observed Reality</h4>
               <p>${escapeHtml(bp.storyBeat.observedSummary)}</p>
             </div>
             <div class="box">
-              <h4>What We Imagined</h4>
+              <h4>Imaginative Story Twist</h4>
               <p>${escapeHtml(bp.storyBeat.imaginedTwist)}</p>
             </div>
           </div>
           <div class="grownup">
-            <h4>Grown-Up Corner · Try This Offline: ${escapeHtml(
-              bp.grownUpNotes.offlineActivityTitle,
+            <h4>Presenter &amp; Educator Guide · Offline Activity: ${escapeHtml(
+              bp.presenterNotes.offlineActivityTitle,
             )}</h4>
-            <p class="concepts"><strong>STEAM Seeds:</strong> ${bp.grownUpNotes.steamConcepts
+            <p class="concepts"><strong>STEAM Seeds:</strong> ${bp.presenterNotes.steamConcepts
               .map(escapeHtml)
               .join(" · ")}</p>
-            <p><strong>Safe Everyday Materials:</strong> ${bp.grownUpNotes.offlineMaterials
+            <p><strong>Safe Everyday Materials:</strong> ${bp.presenterNotes.offlineMaterials
               .map(escapeHtml)
               .join(", ")}</p>
             <ol>
-              ${bp.grownUpNotes.offlineSteps
+              ${bp.presenterNotes.offlineSteps
                 .map((s) => `<li>${escapeHtml(s)}</li>`)
                 .join("")}
             </ol>
@@ -77,7 +84,7 @@ export function openPrintableKeepsake(chapters: KeepsakeChapter[]): void {
   <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <title>World of Wonder — Storybook Keepsake</title>
+    <title>World of Wonder — Storytime &amp; Activity Packet</title>
     <style>
       body {
         font-family: Georgia, "Times New Roman", serif;
@@ -94,7 +101,7 @@ export function openPrintableKeepsake(chapters: KeepsakeChapter[]): void {
         padding-bottom: 14px;
         margin-bottom: 24px;
       }
-      .header h1 { margin: 0; font-size: 26px; color: #5b3a1c; }
+      .header h1 { margin: 0; font-size: 25px; color: #5b3a1c; }
       .print-btn {
         background: #7c4d25; color: #fff; border: none; padding: 10px 18px;
         border-radius: 999px; font-size: 14px; cursor: pointer;
@@ -110,6 +117,9 @@ export function openPrintableKeepsake(chapters: KeepsakeChapter[]): void {
       .meta { font-family: system-ui, sans-serif; font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; color: #8c6239; }
       h2 { margin: 6px 0 14px; font-size: 24px; color: #3a2615; }
       .art img { width: 100%; max-height: 320px; object-fit: cover; border-radius: 12px; border: 1px solid #e6d8c3; margin-bottom: 16px; }
+      .art-grid { display: grid; grid-template-columns: 2fr 1fr; gap: 12px; margin-bottom: 16px; }
+      .stage-img { width: 100%; height: 240px; object-fit: cover; border-radius: 12px; border: 1px solid #e6d8c3; }
+      .sprite-img { width: 100%; height: 240px; object-fit: contain; background: radial-gradient(circle, #f7efe2, #eadbc4); border-radius: 12px; border: 1px solid #e6d8c3; padding: 8px; box-sizing: border-box; }
       .narration { font-size: 18px; line-height: 1.65; margin: 0 0 12px; }
       .wonder { font-style: italic; color: #5c432b; margin: 0 0 16px; }
       .split { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 16px; }
@@ -129,7 +139,7 @@ export function openPrintableKeepsake(chapters: KeepsakeChapter[]): void {
   </head>
   <body>
     <div class="header">
-      <h1>World of Wonder — Our Discovery Keepsake</h1>
+      <h1>World of Wonder — Storytime &amp; Activity Packet</h1>
       <button class="print-btn" onclick="window.print()">Print / Save PDF</button>
     </div>
     ${pagesHtml}

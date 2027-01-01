@@ -1,9 +1,9 @@
 import type { WonderSparkPreset } from "../shared/worldSchema.js";
 
 /**
- * Instant one-click Wonder Sparks so children (and asynchronous judges on
- * desktops without a camera or microphone) can experience the full
- * wireframe -> texture bloom -> narrated story loop in seconds.
+ * Curated presenter Story Sparks so educators, parents, librarians, and
+ * asynchronous judges can launch a complete wireframe -> painted world ->
+ * read-aloud story session with one click (even without a camera or mic).
  */
 export const WONDER_SPARK_PRESETS: WonderSparkPreset[] = [
   {
@@ -12,31 +12,31 @@ export const WONDER_SPARK_PRESETS: WonderSparkPreset[] = [
     label: "What if pinecones were tiny castles for beetles?",
     sparkKind: "imagination",
     prompt:
-      "What if pinecones were tiny wooden castles where little beetles keep warm when it rains?",
+      "What if pinecones were tiny wooden castles where little beetles keep dry when forest rain begins?",
   },
   {
     id: "giant-shadows",
-    badge: "Question",
-    label: "Why do shadows grow giant before dinner?",
+    badge: "Light & Time",
+    label: "Why do shadows grow giant before sunset?",
     sparkKind: "question",
     prompt:
-      "Why does my shadow look tiny at lunch and then stretch as tall as a tree right before dinner?",
+      "Why does a tree's shadow look short at noon and then stretch giant across the meadow before sunset?",
   },
   {
     id: "river-stones",
-    badge: "Discovery",
-    label: "I found a smooth striped stone by the water!",
+    badge: "Geology",
+    label: "How do streams polish rough rocks smooth?",
     sparkKind: "camera_discovery",
     prompt:
-      "Look at this smooth, round, striped stone I found by the stream — how did it get so smooth without anyone sanding it?",
+      "We brought a smooth, round, striped stone from a creek bed — how did moving water shape it so smoothly without any tools?",
     sampleImageCaption: "Smooth river-worn pebble with ochre and slate bands",
   },
   {
     id: "cloud-ships",
-    badge: "Wonder",
+    badge: "Weather",
     label: "How do heavy rainclouds float in the sky?",
     sparkKind: "question",
     prompt:
-      "If clouds hold so much heavy rain, why don't they fall right down onto the hills?",
+      "If storm clouds hold tons of rain, why do they stay floating high above the hills until the droplets fall?",
   },
 ];

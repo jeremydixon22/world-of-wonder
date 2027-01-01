@@ -8,12 +8,19 @@ import {
   Sparkles,
   X,
 } from "lucide-react";
+import {
+  AUDIENCE_PRESETS,
+  type AudiencePresetId,
+} from "../../shared/principles";
 import type { WonderSparkPreset } from "../../shared/worldSchema";
 import { transcribeAudio } from "../lib/api";
+import { resizeImageFileToJpeg } from "../lib/imageResize";
 
 interface SparkBarProps {
   busy: boolean;
   hasWorld: boolean;
+  audiencePreset: AudiencePresetId;
+  onAudiencePresetChange: (preset: AudiencePresetId) => void;
   sparks: WonderSparkPreset[];
   onSparkSubmit: (opts: {
     prompt: string;
@@ -26,6 +33,8 @@ interface SparkBarProps {
 export function SparkBar({
   busy,
   hasWorld,
+  audiencePreset,
+  onAudiencePresetChange,
   sparks,
   onSparkSubmit,
 }: SparkBarProps) {
@@ -69,7 +78,7 @@ export function SparkBar({
       });
     } catch {
       setLocalError(
-        "Camera permission wasn't granted — you can still upload any photo or tap a Wonder Spark!",
+        "Camera permission wasn't granted — you can still upload any photo or pick a Story Spark!",
       );
     }
   };
@@ -78,8 +87,10 @@ export function SparkBar({
     const video = videoRef.current;
     if (!video) return;
     const canvas = document.createElement("canvas");
-    const w = Math.min(video.videoWidth || 640, 768);
-    const h = Math.round(w * ((video.videoHeight || 480) / (video.videoWidth || 640)));
+    const w = Math.min(video.videoWidth || 640, 896);
+    const h = Math.round(
+      w * ((video.videoHeight || 480) / Math.max(video.videoWidth || 640, 1)),
+    );
     canvas.width = w;
     canvas.height = h;
     const ctx = canvas.getContext("2d");
@@ -91,24 +102,21 @@ export function SparkBar({
     closeCamera();
   };
 
-  const handleFilePick = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleFilePick = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      const result = String(reader.result || "");
-      const [meta, base64] = result.split(",");
-      const mimeMatch = meta.match(/data:(.*?);base64/);
-      if (base64) {
-        setCapturedImage({
-          base64,
-          mimeType: mimeMatch?.[1] || file.type || "image/jpeg",
-          previewUrl: result,
-        });
-      }
-    };
-    reader.readAsDataURL(file);
     e.target.value = "";
+    if (!file) return;
+    setLocalError(null);
+    try {
+      const resized = await resizeImageFileToJpeg(file, 1024, 0.82);
+      setCapturedImage(resized);
+    } catch (err) {
+      setLocalError(
+        err instanceof Error
+          ? err.message
+          : "Could not prepare that image — please try another JPEG or PNG.",
+      );
+    }
   };
 
   const toggleVoice = async () => {
@@ -163,7 +171,7 @@ export function SparkBar({
           setLocalError(
             err instanceof Error
               ? err.message
-              : "Could not hear that clearly — try typing or speaking again.",
+              : "Could not transcribe clearly — try typing or speaking again.",
           );
         } finally {
           setTranscribing(false);
@@ -173,7 +181,9 @@ export function SparkBar({
       recorder.start();
       setRecording(true);
     } catch {
-      setLocalError("Microphone access wasn't granted — type a question or tap a Spark below!");
+      setLocalError(
+        "Microphone access wasn't granted — type a prompt or choose a Story Spark below.",
+      );
     }
   };
 
@@ -184,7 +194,7 @@ export function SparkBar({
     onSparkSubmit({
       prompt:
         cleaned ||
-        "Look at what I found! Build a gentle storybook world around this discovery.",
+        "We brought a real-world object to storytime — weave a luminous storybook world around what we observe here.",
       sparkKind: capturedImage
         ? "camera_discovery"
         : hasWorld
@@ -204,7 +214,7 @@ export function SparkBar({
       {cameraOpen && (
         <div className="camera-lens-card">
           <div className="camera-lens-header">
-            <span>Hold something curious up to the lens</span>
+            <span>Presenter camera — frame a specimen or prop</span>
             <button
               type="button"
               className="icon-btn-subtle"
@@ -220,15 +230,15 @@ export function SparkBar({
             className="primary-pill-btn"
             onClick={snapFromCamera}
           >
-            <Camera size={16} /> Capture for World
+            <Camera size={16} /> Capture Prop for World
           </button>
         </div>
       )}
 
       {capturedImage && (
         <div className="captured-chip">
-          <img src={capturedImage.previewUrl} alt="Captured discovery" />
-          <span>Discovery attached — ask or tap Spark!</span>
+          <img src={capturedImage.previewUrl} alt="Captured specimen" />
+          <span>Specimen attached (resized for fast upload)</span>
           <button
             type="button"
             className="icon-btn-subtle"
@@ -242,13 +252,28 @@ export function SparkBar({
 
       {localError && <div className="inline-notice">{localError}</div>}
 
+      <div className="presenter-mode-bar">
+        <span className="presenter-mode-label">Read-Aloud Tone:</span>
+        {AUDIENCE_PRESETS.map((p) => (
+          <button
+            key={p.id}
+            type="button"
+            className={`mode-pill ${audiencePreset === p.id ? "is-active" : ""}`}
+            onClick={() => onAudiencePresetChange(p.id)}
+            disabled={busy}
+          >
+            {p.label}
+          </button>
+        ))}
+      </div>
+
       <form className="spark-input-row" onSubmit={handleSubmit}>
         <button
           type="button"
           className={`round-action-btn ${recording ? "is-recording" : ""}`}
           onClick={toggleVoice}
           disabled={busy || transcribing}
-          title={recording ? "Stop listening" : "Speak a question or idea"}
+          title={recording ? "Stop voice prompt" : "Dictate presenter prompt"}
         >
           {recording ? <MicOff size={18} /> : <Mic size={18} />}
         </button>
@@ -258,7 +283,7 @@ export function SparkBar({
           className="round-action-btn"
           onClick={cameraOpen ? closeCamera : openCamera}
           disabled={busy}
-          title="Show something on camera"
+          title="Capture real-world object on camera"
         >
           <Camera size={18} />
         </button>
@@ -268,7 +293,7 @@ export function SparkBar({
           className="round-action-btn"
           onClick={() => fileInputRef.current?.click()}
           disabled={busy}
-          title="Upload a photo of a discovery"
+          title="Upload a photo (automatically resized)"
         >
           <ImageIcon size={18} />
         </button>
@@ -288,12 +313,12 @@ export function SparkBar({
           disabled={busy || transcribing}
           placeholder={
             recording
-              ? "Listening... tap mic again when done"
+              ? "Listening to presenter... tap mic again to send"
               : transcribing
-                ? "Turning your voice into a spark..."
+                ? "Transcribing voice prompt via Gemini..."
                 : hasWorld
-                  ? "Steer the world... ('Make it snow', 'Zoom inside', 'What if...')"
-                  : "Ask a question, imagine a 'what if', or show something real..."
+                  ? "Steer the live world... ('Bring gentle rain', 'Zoom inside', 'Shift to starlight')"
+                  : "Enter a storytime question, 'what if' prompt, or attach a specimen photo..."
           }
         />
 
@@ -303,14 +328,14 @@ export function SparkBar({
           disabled={busy || transcribing || (!text.trim() && !capturedImage)}
         >
           <Sparkles size={16} />
-          <span>{hasWorld ? "Evolve" : "Spark"}</span>
+          <span>{hasWorld ? "Evolve" : "Create"}</span>
           <Send size={14} />
         </button>
       </form>
 
       {!hasWorld && sparks.length > 0 && (
         <div className="preset-sparks-row">
-          <span className="preset-label">Try a Wonder Spark:</span>
+          <span className="preset-label">Presenter Sparks:</span>
           {sparks.map((s) => (
             <button
               key={s.id}
