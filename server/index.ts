@@ -1,15 +1,27 @@
 import dotenv from "dotenv";
-dotenv.config({ override: true });
+import { existsSync, readFileSync } from "node:fs";
+import path from "node:path";
+
+// Load .env without clobbering runtime PORT/HOST, while letting a local .env
+// GEMINI_API_KEY / WOW_API_KEY override any ambient shell key cleanly.
+dotenv.config();
+const localEnvPath = path.resolve(process.cwd(), ".env");
+if (existsSync(localEnvPath)) {
+  const parsedEnv = dotenv.parse(readFileSync(localEnvPath));
+  if (parsedEnv.GEMINI_API_KEY) process.env.GEMINI_API_KEY = parsedEnv.GEMINI_API_KEY;
+  if (parsedEnv.WOW_API_KEY) process.env.WOW_API_KEY = parsedEnv.WOW_API_KEY;
+}
+
 import { serve } from "@hono/node-server";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { Hono } from "hono";
 import { cors } from "hono/cors";
-import { existsSync, readFileSync } from "node:fs";
-import path from "node:path";
 import { z } from "zod";
 import { WONDER_PRINCIPLES } from "../shared/principles.js";
 import { SparkKindSchema, WorldBlueprintSchema } from "../shared/worldSchema.js";
 import {
+  generateNarrationForBlueprint,
+  generateSpriteForBlueprint,
   generateWorldExperience,
   getGeminiStatus,
   mintLiveEphemeralToken,
@@ -93,6 +105,38 @@ app.post("/api/world/generate", async (c) => {
     const status = message.includes("GEMINI_API_KEY") ? 503 : 500;
     console.error("[world-of-wonder] /api/world/generate error:", err);
     return c.json({ error: message }, status);
+  }
+});
+
+app.post("/api/world/narration", async (c) => {
+  try {
+    const json = await c.req.json();
+    const parsed = WorldBlueprintSchema.safeParse(json?.blueprint);
+    if (!parsed.success) {
+      return c.json({ error: "Invalid blueprint payload" }, 400);
+    }
+    const result = await generateNarrationForBlueprint(parsed.data);
+    return c.json(result);
+  } catch (err) {
+    const message =
+      err instanceof Error ? err.message : "Narration synthesis failed";
+    return c.json({ error: message }, 500);
+  }
+});
+
+app.post("/api/world/sprite", async (c) => {
+  try {
+    const json = await c.req.json();
+    const parsed = WorldBlueprintSchema.safeParse(json?.blueprint);
+    if (!parsed.success) {
+      return c.json({ error: "Invalid blueprint payload" }, 400);
+    }
+    const result = await generateSpriteForBlueprint(parsed.data);
+    return c.json(result);
+  } catch (err) {
+    const message =
+      err instanceof Error ? err.message : "Sprite synthesis failed";
+    return c.json({ error: message }, 500);
   }
 });
 

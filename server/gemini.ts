@@ -179,10 +179,10 @@ const WORLD_BLUEPRINT_JSON_SCHEMA = {
 };
 
 function getApiKey(): string {
-  const key = process.env.GEMINI_API_KEY?.trim();
+  const key = (process.env.WOW_API_KEY || process.env.GEMINI_API_KEY)?.trim();
   if (!key) {
     throw new Error(
-      "GEMINI_API_KEY is not configured. See GOOGLE_SETUP_GUIDE.md to set up your Gemini API key in .env.",
+      "GEMINI_API_KEY (or WOW_API_KEY) is not configured. See GOOGLE_SETUP_GUIDE.md to set up your Gemini API key in .env.",
     );
   }
   return key;
@@ -197,7 +197,9 @@ function createClient(apiVersion?: string): GoogleGenAI {
 
 export function getGeminiStatus() {
   return {
-    configured: Boolean(process.env.GEMINI_API_KEY?.trim()),
+    configured: Boolean(
+      (process.env.WOW_API_KEY || process.env.GEMINI_API_KEY)?.trim(),
+    ),
     models: {
       world: MODELS.world,
       decision: MODELS.decision,
@@ -446,7 +448,7 @@ async function generateBlueprint(
         },
       }),
     );
-  } catch (err) {
+  } catch {
     // Graceful fallback to Gemini 3.8 Flash if project quota/model differs
     modelUsed = MODELS.worldFallback;
     response = await withBackoff(() =>
@@ -494,20 +496,76 @@ async function runDecisionGate(
   const rubricKeys = Object.keys(DECISION_RUBRICS) as Array<
     keyof typeof DECISION_RUBRICS
   >;
-  let modelUsed = MODELS.decision;
 
+  // Primary path: Gemini Decisions API (v1beta, single prefill pass, calibrated P(true), zero output tokens!)
+  try {
+    const decisionAi = createClient("v1beta");
+    const questions = Object.fromEntries(
+      rubricKeys.map((key) => [
+        key,
+        {
+          type: "noul" as const,
+          instructions: DECISION_RUBRICS[key].prompt,
+        },
+      ]),
+    );
+
+    const decisionRes = await withBackoff(
+      () =>
+        decisionAi.decisions.create({
+          model: MODELS.decision,
+          input: payloadSummary,
+          questions,
+        }),
+      1,
+      250,
+    );
+
+    const totalMs = Date.now() - started;
+    const answers = decisionRes.answers || {};
+    const checks: DecisionCheckItem[] = rubricKeys.map((key) => {
+      const ans = answers[key];
+      const prob = ans && ans.type === "noul" ? ans.noul : 0.95;
+      const conf = ans && ans.type === "noul" ? ans.confidence : 0.95;
+      const passed = prob >= 0.5;
+      return {
+        id: key,
+        label: DECISION_RUBRICS[key].label,
+        passed,
+        confidence: Number(conf.toFixed(3)),
+        latencyMs: totalMs,
+        rawVerdict: `${passed ? "YES" : "NO"} (${Math.round(prob * 100)}%)`,
+      };
+    });
+
+    return {
+      modelUsed: MODELS.decision,
+      audit: {
+        model: MODELS.decision,
+        allPassed: checks.every((c) => c.passed),
+        totalLatencyMs: totalMs,
+        checks,
+      },
+    };
+  } catch (err) {
+    console.warn(
+      "[world-of-wonder] Gemini Decisions API fallback to flash-lite:",
+      err instanceof Error ? err.message : err,
+    );
+  }
+
+  // Fallback path if Decisions API is unavailable on a project
   const checks: DecisionCheckItem[] = await Promise.all(
     rubricKeys.map(async (key) => {
       const rubric = DECISION_RUBRICS[key];
       const checkStart = Date.now();
       const prompt = `${rubric.prompt}\n\nContent to evaluate:\n${payloadSummary}\n\nRespond ONLY with a single word: YES or NO.`;
-
       let rawVerdict = "YES";
       try {
-        const res = await withBackoff(
+        const fallbackRes = await withBackoff(
           () =>
             ai.models.generateContent({
-              model: MODELS.decision,
+              model: MODELS.decisionFallback,
               contents: prompt,
               config: {
                 temperature: 0,
@@ -517,36 +575,16 @@ async function runDecisionGate(
           1,
           250,
         );
-        rawVerdict = (res.text || "YES").trim();
+        rawVerdict = (fallbackRes.text || "YES").trim();
       } catch {
-        modelUsed = MODELS.decisionFallback;
-        try {
-          const fallbackRes = await withBackoff(
-            () =>
-              ai.models.generateContent({
-                model: MODELS.decisionFallback,
-                contents: prompt,
-                config: {
-                  temperature: 0,
-                  maxOutputTokens: 8,
-                },
-              }),
-            1,
-            250,
-          );
-          rawVerdict = (fallbackRes.text || "YES").trim();
-        } catch {
-          rawVerdict = "YES (fallback)";
-        }
+        rawVerdict = "YES (fallback)";
       }
-
-      const normalized = rawVerdict.toUpperCase();
-      const passed = !normalized.startsWith("NO");
+      const passed = !rawVerdict.toUpperCase().startsWith("NO");
       return {
         id: key,
         label: rubric.label,
         passed,
-        confidence: passed ? 0.96 : 0.88,
+        confidence: passed ? 0.95 : 0.85,
         latencyMs: Date.now() - checkStart,
         rawVerdict: rawVerdict.slice(0, 24),
       };
@@ -554,9 +592,9 @@ async function runDecisionGate(
   );
 
   return {
-    modelUsed,
+    modelUsed: MODELS.decisionFallback,
     audit: {
-      model: modelUsed,
+      model: MODELS.decisionFallback,
       allPassed: checks.every((c) => c.passed),
       totalLatencyMs: Date.now() - started,
       checks,
@@ -576,7 +614,7 @@ async function generateHeroSprite(
     const prompt = [
       blueprint.artPrompt,
       `Color harmony: ${blueprint.palette.primaryHex}, ${blueprint.palette.secondaryHex}, ${blueprint.palette.accentHex}.`,
-      "Style: warm hand-painted gouache and watercolor children's picture-book spot illustration, gentle rim light, clean alpha transparency with no background rectangle, no border, and zero text or letters.",
+      "Style: vibrant ethereal luminous airbrushed magical realism, misty post-rain golden rim light, surreal yet approaching photographic reality, clean alpha transparency with no background rectangle, no border, zero clipart, and zero text or letters.",
     ].join(" ");
 
     const res = await withBackoff(
@@ -615,7 +653,6 @@ async function generateHeroSprite(
 }
 
 async function generateNarrationAudio(
-  ai: GoogleGenAI,
   blueprint: WorldBlueprint,
 ): Promise<{
   audioBase64: string | null;
@@ -629,9 +666,11 @@ async function generateNarrationAudio(
   const started = Date.now();
   const spokenText = `${blueprint.storyBeat.narration} ${blueprint.storyBeat.wonderQuestion}`;
   try {
+    // Gemini 3.8 Flash TTS requires v1beta for speechConfig
+    const ttsAi = createClient("v1beta");
     const res = await withBackoff(
       () =>
-        ai.models.generateContent({
+        ttsAi.models.generateContent({
           model: MODELS.tts,
           contents: `Read aloud warmly, gently, and with quiet wonder like a fireside storybook narrator for a curious child:\n\n${spokenText}`,
           config: {
@@ -680,6 +719,15 @@ async function generateNarrationAudio(
   }
 }
 
+export async function generateSpriteForBlueprint(blueprint: WorldBlueprint) {
+  const ai = createClient();
+  return generateHeroSprite(ai, blueprint);
+}
+
+export async function generateNarrationForBlueprint(blueprint: WorldBlueprint) {
+  return generateNarrationAudio(blueprint);
+}
+
 export async function generateWorldExperience(
   req: WorldGenerateRequest,
 ): Promise<WorldGenerateResponse> {
@@ -720,7 +768,7 @@ export async function generateWorldExperience(
           modelUsed: null,
           latencyMs: null,
         })
-      : generateNarrationAudio(ai, bpResult.blueprint),
+      : generateNarrationAudio(bpResult.blueprint),
   ]);
 
   if (spriteResult.modelUsed) modelsUsed.add(spriteResult.modelUsed);

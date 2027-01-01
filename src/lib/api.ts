@@ -1,5 +1,6 @@
 import type {
   WonderSparkPreset,
+  WorldBlueprint,
   WorldGenerateRequest,
   WorldGenerateResponse,
 } from "../../shared/worldSchema";
@@ -48,6 +49,35 @@ export async function generateWorld(
     throw new Error(data?.error || `World generation failed (${res.status})`);
   }
   return data;
+}
+
+export async function fetchWorldNarration(blueprint: WorldBlueprint): Promise<{
+  audioBase64: string | null;
+  mimeType: string | null;
+  modelUsed: string | null;
+  latencyMs: number | null;
+}> {
+  const res = await fetch("/api/world/narration", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ blueprint }),
+  });
+  if (!res.ok) return { audioBase64: null, mimeType: null, modelUsed: null, latencyMs: null };
+  return res.json();
+}
+
+export async function fetchWorldSprite(blueprint: WorldBlueprint): Promise<{
+  dataUrl: string | null;
+  modelUsed: string | null;
+  latencyMs: number | null;
+}> {
+  const res = await fetch("/api/world/sprite", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ blueprint }),
+  });
+  if (!res.ok) return { dataUrl: null, modelUsed: null, latencyMs: null };
+  return res.json();
 }
 
 export async function transcribeAudio(

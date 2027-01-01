@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { BookOpen, Compass, ShieldCheck, Sparkles } from "lucide-react";
+import { BookOpen, ShieldCheck, Sparkles } from "lucide-react";
 import type {
   GuardrailAudit,
   WonderSparkPreset,
@@ -16,6 +16,8 @@ import {
 import {
   fetchHealth,
   fetchSparks,
+  fetchWorldNarration,
+  fetchWorldSprite,
   generateWorld,
   type HealthResponse,
 } from "./lib/api";
@@ -85,6 +87,8 @@ export function App() {
     playWireframeChime(muted);
 
     try {
+      // Progressive flow: return WorldBlueprint + Gemini Decision 2 audit fast
+      // so the wireframe -> painted bloom begins immediately while TTS & sprite stream in.
       const res = await generateWorld({
         prompt: opts.prompt,
         sparkKind: opts.sparkKind,
@@ -93,22 +97,19 @@ export function App() {
         previousInteractionId: interactionId || undefined,
         previousBlueprint:
           opts.sparkKind === "mutation" && blueprint ? blueprint : undefined,
-        wantSprite: true,
-        wantNarration: !muted,
+        wantSprite: false,
+        wantNarration: false,
       });
 
       setBlueprint(res.blueprint);
       setInteractionId(res.interactionId);
       setGuardrails(res.guardrails);
-      setHeroSpriteDataUrl(res.heroSpriteDataUrl);
-      setLastAudio({
-        base64: res.narrationAudioBase64,
-        mimeType: res.narrationMimeType,
-      });
+      setHeroSpriteDataUrl(null);
+      setLastAudio({ base64: null, mimeType: null });
       setModelsUsed(res.modelsUsed);
       setTimingsMs(res.timingsMs);
 
-      // Sweep pigment bloom across wireframe into painted storybook world
+      // Sweep pigment bloom across wireframe into painted storybook world right away!
       setPhase("blooming");
       updateAmbientSoundscape(
         res.blueprint.skyMood,
@@ -117,13 +118,43 @@ export function App() {
       );
 
       const spoken = `${res.blueprint.storyBeat.narration} ${res.blueprint.storyBeat.wonderQuestion}`;
-      void playNarration(
-        res.narrationAudioBase64,
-        res.narrationMimeType,
-        spoken,
-        muted,
-        setSpeaking,
-      );
+      const activeId = res.interactionId;
+
+      // Kick off Gemini 3.8 Flash TTS narration + Nano Banana 3 transparent sprite in parallel
+      if (!muted) {
+        void fetchWorldNarration(res.blueprint).then((tts) => {
+          if (tts.modelUsed) {
+            setModelsUsed((prev) =>
+              prev.includes(tts.modelUsed!) ? prev : [...prev, tts.modelUsed!],
+            );
+          }
+          if (tts.latencyMs) {
+            setTimingsMs((prev) => (prev ? { ...prev, ttsMs: tts.latencyMs } : prev));
+          }
+          setLastAudio({ base64: tts.audioBase64, mimeType: tts.mimeType });
+          void playNarration(
+            tts.audioBase64,
+            tts.mimeType,
+            spoken,
+            false,
+            setSpeaking,
+          );
+        });
+      }
+
+      void fetchWorldSprite(res.blueprint).then((sp) => {
+        if (sp.modelUsed) {
+          setModelsUsed((prev) =>
+            prev.includes(sp.modelUsed!) ? prev : [...prev, sp.modelUsed!],
+          );
+        }
+        if (sp.latencyMs) {
+          setTimingsMs((prev) => (prev ? { ...prev, spriteMs: sp.latencyMs } : prev));
+        }
+        if (sp.dataUrl) {
+          setHeroSpriteDataUrl(sp.dataUrl);
+        }
+      });
 
       // Capture a keepsake snapshot right after the bloom wave finishes sweeping
       window.setTimeout(() => {
@@ -132,11 +163,11 @@ export function App() {
         setChapters((prev) => [
           ...prev,
           {
-            id: res.interactionId || `ch_${Date.now()}`,
+            id: activeId || `ch_${Date.now()}`,
             createdAt: new Date().toISOString(),
             blueprint: res.blueprint,
             stageSnapshotDataUrl: snap,
-            heroSpriteDataUrl: res.heroSpriteDataUrl,
+            heroSpriteDataUrl: null,
           },
         ]);
       }, 2400);
@@ -213,7 +244,7 @@ export function App() {
       <header className="top-hud">
         <div className="brand-lockup" onClick={handleNewWorld} role="button" tabIndex={0}>
           <span className="brand-mark">
-            <Compass size={19} />
+            <img src="/brand/wow-emblem-512.png" alt="World of Wonder emblem" />
           </span>
           <div>
             <h1>World of Wonder</h1>
@@ -263,6 +294,13 @@ export function App() {
 
       {!blueprint && phase === "idle" && (
         <div className="hero-welcome">
+          <div className="welcome-emblem-wrap">
+            <img
+              src="/brand/wow-hero-lockup.jpg"
+              alt="World of Wonder"
+              className="welcome-emblem"
+            />
+          </div>
           <div className="welcome-badge">
             <Sparkles size={14} /> Powered by Gemini Helium · Decision 2 · Nano
             Banana 3

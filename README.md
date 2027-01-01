@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="public/brand/wow-hero-lockup.jpg" alt="World of Wonder — Living Storybook Worlds Powered by Gemini" width="840" />
+</p>
+
 # World of Wonder
 
 **Speak a question, share a wild "what if," or hold up something real — watch an expanding magical wireframe bloom into a living, narrated 3D storybook world in real time.**
