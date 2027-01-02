@@ -743,11 +743,15 @@ export const WonderStage = forwardRef<WonderStageHandle, WonderStageProps>(
       for (let i = 0; i < count; i++) {
         const angle = (i / count) * Math.PI * 2 + (i % 3) * 0.27;
         const radius = 3.9 + ((i * 1.73) % 6.6);
-        const x = Math.cos(angle) * radius;
-        const z = Math.sin(angle) * radius;
+        let x = Math.cos(angle) * radius;
+        let z = Math.sin(angle) * radius;
+        // Keep the foreground camera corridor clear so no tree or boulder clips near the lens
+        if (z > 4.4 && Math.abs(x) < 4.8) {
+          z = -Math.abs(z);
+        }
         const holder = new THREE.Group();
         holder.position.set(x, 0.22, z);
-        holder.userData.radius = radius;
+        holder.userData.radius = Math.hypot(x, z);
         const propScale = 0.82 + (i % 4) * 0.14;
         holder.userData.targetScale = propScale;
 
@@ -842,8 +846,8 @@ export const WonderStage = forwardRef<WonderStageHandle, WonderStageProps>(
         0.1,
         120,
       );
-      camera.position.set(0, 4.9, 10.6);
-      camera.lookAt(0, 1.2, 0);
+      camera.position.set(0, 4.8, 10.4);
+      camera.lookAt(0, 1.35, 0);
 
       const renderer = new THREE.WebGLRenderer({
         antialias: true,
@@ -962,12 +966,13 @@ export const WonderStage = forwardRef<WonderStageHandle, WonderStageProps>(
       scene.add(spriteMesh);
 
       // Atmospheric soft-bokeh wonder motes / weather droplets
+      // Keep z <= 4.2 so no particle ever drifts into the camera lens (z ~ 6.9..10.4)
       const pCount = 240;
       const pPositions = new Float32Array(pCount * 3);
       for (let i = 0; i < pCount; i++) {
         pPositions[i * 3] = (Math.random() - 0.5) * 20;
         pPositions[i * 3 + 1] = Math.random() * 8.5 + 0.3;
-        pPositions[i * 3 + 2] = (Math.random() - 0.5) * 20;
+        pPositions[i * 3 + 2] = Math.random() * 16.2 - 12.0;
       }
       const pGeom = new THREE.BufferGeometry();
       pGeom.setAttribute("position", new THREE.BufferAttribute(pPositions, 3));
