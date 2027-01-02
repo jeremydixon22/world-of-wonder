@@ -1,6 +1,6 @@
 # Google AI Studio & Gemini API Setup Guide (World of Wonder)
 
-Follow these steps while the app is being built so your Gemini API key, Tier 1 features (`gemini-nano-banana-3`, higher `gemini-live-1` quotas, Paid Services data terms), and isolated hackathon project are ready to plug straight into `.env`.
+Follow these steps while the app is being built so your Gemini API key, Tier 1 features (`gemini-nano-banana-3`, Paid Services data terms), and isolated hackathon project are ready to plug straight into `.env`.
 
 > All details below are verified against the official **Build the future with the Gemini API** Builder Guide (checked Dec 28, 2026).
 
@@ -18,9 +18,8 @@ Per the Builder Guide, **separate your hackathon project** from any existing Ant
 
 ## Step 2 — Unlock Tier 1 + Claim Your Google AI Pro Monthly $10 API Credits
 
-World of Wonder works on the free tier (`gemini-helium`, `gemini-decision-2`, `gemini-live-1`, `gemini-3.8-flash-tts`), **and** enabling Tier 1 unlocks:
+World of Wonder works on the free tier (`gemini-helium`, `gemini-decision-2`, `gemini-3.8-flash-tts`), **and** enabling Tier 1 unlocks:
 - **`gemini-nano-banana-3`** (native transparent storybook art sprites/layers, ~$0.0336 per 1K image)
-- Much higher **`gemini-live-1`** daily limits (free tier is only 20 RPD, which judges can exhaust)
 - **Paid Services data terms** (prompts and studio inputs are **not** used to improve Google products)
 
 To activate Tier 1 + your Pro credits:
@@ -44,8 +43,7 @@ To activate Tier 1 + your Pro credits:
    ```
 3. Paste your key into `GEMINI_API_KEY=...` inside `.env`.
    - `.env` is in `.gitignore` and is **never** sent to the browser or committed to GitHub.
-   - For browser **Live API** voice/camera sessions, the Node backend mints short-lived **Ephemeral Tokens** server-side.
-   - If you prefer to test strictly on the free tier first, set `ENABLE_NANO_BANANA=false` in `.env` and the app automatically uses its rich procedural Three.js + SVG storybook layer fallback.
+   - If you prefer to test strictly on the free tier first, set `ENABLE_NANO_BANANA=false` in `.env` and the app automatically uses its procedural Three.js sculptures instead.
 
 ---
 
@@ -56,6 +54,5 @@ To activate Tier 1 + your Pro credits:
    - `gemini-decision-2`
    - `gemini-nano-banana-3` (if Tier 1)
    - `gemini-3.8-flash-tts`
-   - `gemini-live-1`
 2. Review and accept the [Cerebral Valley Event Waiver](https://cerebralvalley.ai/e/gemini-new-year-hackathon/waiver) if you haven't already.
-3. Optional (when ready to publish live): create a clean public GitHub repo `jeremydixon22/world-of-wonder` and point your chosen Cloudflare subdomain/domain (e.g., `worldofwonder.world`, `worldofwonder.me`, or a clean subdomain) to the container running on your origin server with Cloudflare rate-limiting in front of `/api/*`.
+3. Optional (when ready to publish live): create a clean public GitHub repo `jeremydixon22/world-of-wonder` and point your chosen Cloudflare subdomain/domain (e.g., `worldofwonder.world`, `worldofwonder.me`, or a clean subdomain) to the container running on your origin server with Cloudflare rate-limiting in front of `/api/*`. Set `TRUST_PROXY=cloudflare` there so rate limits apply per visitor.

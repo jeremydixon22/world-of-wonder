@@ -1,5 +1,41 @@
+import { createHmac, timingSafeEqual } from "node:crypto";
+
+/**
+ * Signs a blueprint that passed the safety check, so the image and narration
+ * endpoints can reject anything this server did not generate and approve.
+ * Keyed from the API key, so it works across restarts and instances.
+ */
+export function signBlueprint(blueprint: unknown, secret: string): string {
+  const key = createHmac("sha256", secret).update("wow-media-token-v1").digest();
+  return createHmac("sha256", key)
+    .update(JSON.stringify(blueprint))
+    .digest("base64url");
+}
+
+export function verifyBlueprint(
+  blueprint: unknown,
+  token: unknown,
+  secret: string,
+): boolean {
+  if (typeof token !== "string") return false;
+  const expected = Buffer.from(signBlueprint(blueprint, secret));
+  const actual = Buffer.from(token);
+  return expected.length === actual.length && timingSafeEqual(expected, actual);
+}
+
+export type TrustProxy = false | "forwarded" | "cloudflare";
+
+/**
+ * "true" trusts only the LAST X-Forwarded-For hop (the one our own proxy
+ * appended); "cloudflare" trusts CF-Connecting-IP. Anything else trusts neither.
+ */
+export function parseTrustProxy(value: string | undefined): TrustProxy {
+  const v = value?.trim().toLowerCase();
+  if (v === "cloudflare") return "cloudflare";
+  return v === "true" ? "forwarded" : false;
+}
+
 export interface RateLimitConfig {
-  trustProxy: boolean;
   defaultMaxPerMinute: number;
   mediaMaxPerMinute: number;
   globalMaxPerMinute: number;
@@ -14,15 +50,17 @@ export interface RateLimitDecision {
 }
 
 export function extractClientKey(opts: {
-  trustProxy: boolean;
+  trustProxy: TrustProxy;
   cfConnectingIp?: string;
   xForwardedFor?: string;
   socketRemoteAddress?: string;
 }): string {
-  if (opts.trustProxy) {
+  if (opts.trustProxy === "cloudflare") {
     const cf = opts.cfConnectingIp?.trim();
     if (cf) return cf;
-    const xff = opts.xForwardedFor?.split(",")[0]?.trim();
+  } else if (opts.trustProxy === "forwarded") {
+    // Earlier entries are supplied by the client and can be forged
+    const xff = opts.xForwardedFor?.split(",").at(-1)?.trim();
     if (xff) return xff;
   }
   return opts.socketRemoteAddress?.trim() || "unknown-client";

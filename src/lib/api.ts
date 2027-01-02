@@ -81,6 +81,7 @@ export async function generateWorld(
 
 export async function fetchWorldNarration(
   blueprint: WorldBlueprint,
+  mediaToken: string,
   signal?: AbortSignal,
 ): Promise<{
   audioBase64: string | null;
@@ -91,7 +92,7 @@ export async function fetchWorldNarration(
   const res = await fetch("/api/world/narration", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ blueprint }),
+    body: JSON.stringify({ blueprint, mediaToken }),
     signal,
   });
   if (!res.ok) {
@@ -102,6 +103,7 @@ export async function fetchWorldNarration(
 
 export async function fetchWorldSprite(
   blueprint: WorldBlueprint,
+  mediaToken: string,
   signal?: AbortSignal,
 ): Promise<{
   dataUrl: string | null;
@@ -111,7 +113,7 @@ export async function fetchWorldSprite(
   const res = await fetch("/api/world/sprite", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ blueprint }),
+    body: JSON.stringify({ blueprint, mediaToken }),
     signal,
   });
   if (!res.ok) return { dataUrl: null, modelUsed: null, latencyMs: null };

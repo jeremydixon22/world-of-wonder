@@ -3,7 +3,7 @@
   "version": "0.2.0",
   "private": true,
   "type": "module",
-  "description": "World of Wonder — Real-time generative 3D storytime & classroom authoring studio for parents, educators, and presenters (18+), powered by the Gemini API.",
+  "description": "World of Wonder — Real-time generative 3D storytime & classroom authoring studio for adult parents, educators, and presenters. For adults 18+ only. Powered by the Gemini API.",
   "scripts": {
     "dev": "concurrently -n api,web -c cyan,yellow \"npm run dev:server\" \"npm run dev:web\"",
     "dev:server": "tsx watch server/index.ts",
@@ -17,14 +17,14 @@
   },
   "dependencies": {
     "@google/genai": "^3.12.0",
-    "@hono/node-server": "^1.14.1",
+    "@hono/node-server": "^2.2.0",
     "dotenv": "^16.4.7",
     "hono": "^4.7.6",
     "lucide-react": "^0.487.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "three": "^0.174.0",
-    "zod": "^3.24.2"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/node": "^22.14.0",

@@ -6,8 +6,11 @@
  * offline STEAM activity packets.
  */
 
+export const ADULTS_ONLY_LINE =
+  "For adults 18+ only. Not for use by anyone under 18.";
+
 export const OPERATOR_AGE_NOTICE =
-  "World of Wonder is an authoring and live-projection studio operated by adults (18+) — parents, educators, librarians, and storytellers — to prepare and present read-aloud story worlds and printable activity guides.";
+  "World of Wonder is an authoring and presentation tool for adult parents, educators, librarians, and storytellers. An adult must operate it at all times. People under 18 may watch what an adult presents, but must not use the studio themselves, even with supervision.";
 
 export const AUDIENCE_PRESETS = [
   {
@@ -24,7 +27,7 @@ export const AUDIENCE_PRESETS = [
   },
   {
     id: "all_ages_wonder",
-    label: "Fireside All-Ages (Poetic & Rich)",
+    label: "Fireside Gathering (Poetic & Rich)",
     guidance:
       "Rich, luminous magical-realism storytelling for general family storytime, library events, or museum demonstrations: evocative imagery with deeper scientific seeds.",
   },

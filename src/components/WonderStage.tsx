@@ -635,6 +635,19 @@ export const WonderStage = forwardRef<WonderStageHandle, WonderStageProps>(
         refs.skyUniforms.uSunColor.value.set("#ffd98a");
         refs.skyUniforms.uRainbowStrength.value = 0.82;
         refs.skyUniforms.uStarStrength.value = 0.45;
+        refs.terrainUniforms.uWireframeColor.value.set("#ffd27d");
+        refs.terrainUniforms.uSkyBottomColor.value.set("#c78e67");
+        disposeObject3D(refs.foliageGroup);
+        disposeObject3D(refs.sculptureRoot);
+        const seed = buildFocalSculpture(
+          "constellation_orrery",
+          "#c98b4b",
+          "#f2c166",
+          "#ffd27d",
+        );
+        refs.sculptureRoot.add(seed.group);
+        refs.sculptureSolidMats = seed.solidMats;
+        refs.sculptureWireMats = seed.wireMats;
         return;
       }
 

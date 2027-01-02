@@ -140,6 +140,8 @@ export interface WorldGenerateResponse {
   interactionId: string | null;
   blueprint: WorldBlueprint;
   guardrails: GuardrailAudit;
+  /** Unlocks image and narration; null unless the safety check passed. */
+  mediaToken: string | null;
   heroSpriteDataUrl: string | null;
   narrationAudioBase64: string | null;
   narrationMimeType: string | null;

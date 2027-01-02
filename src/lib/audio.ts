@@ -1,15 +1,24 @@
 import type { SkyMood, WeatherKind } from "../../shared/worldSchema";
 
 let currentAudioEl: HTMLAudioElement | null = null;
+let currentAudioUrl: string | null = null;
 let ambientCtx: AudioContext | null = null;
 let ambientGain: GainNode | null = null;
 let ambientOscs: OscillatorNode[] = [];
 
 export function stopNarration(): void {
   if (currentAudioEl) {
+    // Detach first: clearing src fires "error", which would otherwise start the
+    // browser-voice fallback for the very story we are stopping.
+    currentAudioEl.onended = null;
+    currentAudioEl.onerror = null;
     currentAudioEl.pause();
-    currentAudioEl.src = "";
+    currentAudioEl.removeAttribute("src");
     currentAudioEl = null;
+  }
+  if (currentAudioUrl) {
+    URL.revokeObjectURL(currentAudioUrl);
+    currentAudioUrl = null;
   }
   if (typeof window !== "undefined" && "speechSynthesis" in window) {
     window.speechSynthesis.cancel();
@@ -62,6 +71,7 @@ export async function playNarration(
   }
 
   if (audioBase64) {
+    let audio: HTMLAudioElement | null = null;
     try {
       let url: string;
       const lowerMime = (mimeType || "audio/wav").toLowerCase();
@@ -70,25 +80,29 @@ export async function playNarration(
         const rate = rateMatch ? Number(rateMatch[1]) : 24000;
         const blob = pcm16ToWavBlob(audioBase64, rate);
         url = URL.createObjectURL(blob);
+        currentAudioUrl = url;
       } else {
         url = `data:${mimeType || "audio/wav"};base64,${audioBase64}`;
       }
 
-      const audio = new Audio(url);
+      audio = new Audio(url);
       currentAudioEl = audio;
       onSpeakingChange?.(true);
       audio.onended = () => {
         onSpeakingChange?.(false);
-        if (url.startsWith("blob:")) URL.revokeObjectURL(url);
+        stopNarration();
       };
       audio.onerror = () => {
+        stopNarration();
         onSpeakingChange?.(false);
         speakWithBrowserFallback(fallbackText, onSpeakingChange);
       };
       await audio.play();
       return;
     } catch {
-      // Fall back smoothly to Web Speech API
+      // Stopped or replaced while loading: stay quiet
+      if (audio && currentAudioEl !== audio) return;
+      // Otherwise fall back smoothly to Web Speech API
     }
   }
 

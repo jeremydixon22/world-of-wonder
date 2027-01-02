@@ -5,12 +5,16 @@ import {
   buildWorldUserInstructions,
   evaluateDecisionRubrics,
   normalizeBlueprint,
+  raceWithHedge,
 } from "../gemini.js";
 import { createApp } from "../index.js";
 import {
   createRateLimiter,
   extractClientKey,
   isOriginAllowed,
+  parseTrustProxy,
+  signBlueprint,
+  verifyBlueprint,
 } from "../security.js";
 
 const SAMPLE_BLUEPRINT = normalizeBlueprint({
@@ -154,7 +158,7 @@ test("rate limiter ignores spoofed X-Forwarded-For unless trustProxy is enabled 
   assert.equal(untrustedKeyB, "10.0.0.5");
 
   const trustedKey = extractClientKey({
-    trustProxy: true,
+    trustProxy: "cloudflare",
     cfConnectingIp: "203.0.113.42",
     xForwardedFor: "1.2.3.4",
     socketRemoteAddress: "10.0.0.5",
@@ -162,7 +166,6 @@ test("rate limiter ignores spoofed X-Forwarded-For unless trustProxy is enabled 
   assert.equal(trustedKey, "203.0.113.42");
 
   const limiter = createRateLimiter({
-    trustProxy: false,
     defaultMaxPerMinute: 2,
     mediaMaxPerMinute: 1,
     globalMaxPerMinute: 3,
@@ -230,4 +233,88 @@ test("CORS origin check blocks third-party sites in production and allows same-h
   } finally {
     process.env.NODE_ENV = prevEnv;
   }
+});
+
+test("empty or storyless model replies are rejected instead of padded with canned prose", () => {
+  assert.throws(() => normalizeBlueprint({}), /missing story content/);
+  assert.throws(
+    () =>
+      normalizeBlueprint({
+        ...SAMPLE_BLUEPRINT,
+        storyBeat: { ...SAMPLE_BLUEPRINT.storyBeat, narration: " " },
+      }),
+    /storyBeat\.narration/,
+  );
+});
+
+test("media token accepts only the exact approved blueprint", () => {
+  const token = signBlueprint(SAMPLE_BLUEPRINT, "secret");
+  const roundTripped = JSON.parse(JSON.stringify(SAMPLE_BLUEPRINT));
+  assert.equal(verifyBlueprint(roundTripped, token, "secret"), true);
+  assert.equal(
+    verifyBlueprint({ ...SAMPLE_BLUEPRINT, artPrompt: "something else" }, token, "secret"),
+    false,
+  );
+  assert.equal(verifyBlueprint(SAMPLE_BLUEPRINT, token, "other"), false);
+  assert.equal(verifyBlueprint(SAMPLE_BLUEPRINT, undefined, "secret"), false);
+});
+
+test("media endpoints refuse blueprints this server did not approve", async () => {
+  const prev = process.env.GEMINI_API_KEY;
+  process.env.GEMINI_API_KEY = "test-key";
+  try {
+    for (const route of ["sprite", "narration"]) {
+      const res = await createApp().request(`http://localhost/api/world/${route}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ blueprint: SAMPLE_BLUEPRINT, mediaToken: "forged" }),
+      });
+      assert.equal(res.status, 403);
+    }
+  } finally {
+    if (prev === undefined) delete process.env.GEMINI_API_KEY;
+    else process.env.GEMINI_API_KEY = prev;
+  }
+});
+
+test("a proxied client cannot choose its rate-limit identity", () => {
+  const forged = { cfConnectingIp: "6.6.6.6", xForwardedFor: "1.2.3.4, 203.0.113.9" };
+  assert.equal(
+    extractClientKey({ trustProxy: parseTrustProxy("true"), ...forged }),
+    "203.0.113.9",
+  );
+  assert.equal(parseTrustProxy("cloudflare"), "cloudflare");
+  assert.equal(parseTrustProxy(undefined), false);
+});
+
+test("world hedge: prefers a prompt primary, covers a slow or failed one, and cancels the loser", async () => {
+  const after = (ms: number, v: string) => () =>
+    new Promise<string>((r) => setTimeout(() => r(v), ms));
+  let backupCalls = 0;
+  const backup = async () => {
+    backupCalls += 1;
+    return "backup";
+  };
+
+  assert.equal((await raceWithHedge(after(5, "primary"), backup, 200)).winner, "primary");
+  assert.equal(backupCalls, 0);
+
+  let cancelled = false;
+  const slow = (signal: AbortSignal) =>
+    new Promise<string>((_, reject) => {
+      signal.addEventListener("abort", () => {
+        cancelled = true;
+        reject(new Error("aborted"));
+      });
+    });
+  assert.equal((await raceWithHedge(slow, backup, 10)).winner, "backup");
+  assert.equal(cancelled, true);
+
+  const started = Date.now();
+  const fail = async (): Promise<string> => {
+    throw new Error("503");
+  };
+  assert.equal((await raceWithHedge(fail, backup, 5_000)).winner, "backup");
+  assert.ok(Date.now() - started < 1_000);
+  await assert.rejects(raceWithHedge(fail, fail, 5));
 });

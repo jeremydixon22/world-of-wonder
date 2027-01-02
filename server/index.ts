@@ -16,8 +16,10 @@ if (existsSync(localEnvPath)) {
 import { serve } from "@hono/node-server";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { Hono } from "hono";
+import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
 import {
+  ADULTS_ONLY_LINE,
   AUDIENCE_PRESETS,
   OPERATOR_AGE_NOTICE,
   WONDER_PRINCIPLES,
@@ -32,6 +34,7 @@ import {
   generateSpriteForBlueprint,
   generateWorldExperience,
   getGeminiStatus,
+  isApprovedBlueprint,
   SafetyRefusalError,
   transcribePresenterVoice,
 } from "./gemini.js";
@@ -39,16 +42,19 @@ import {
   createRateLimiter,
   extractClientKey,
   isOriginAllowed,
+  parseTrustProxy,
 } from "./security.js";
 import { WONDER_SPARK_PRESETS } from "./sparks.js";
 
-const TRUST_PROXY = process.env.TRUST_PROXY === "true";
+const TRUST_PROXY = parseTrustProxy(process.env.TRUST_PROXY);
 const limiter = createRateLimiter({
-  trustProxy: TRUST_PROXY,
   defaultMaxPerMinute: Number(process.env.RATE_LIMIT_MAX_PER_MINUTE || 18),
   mediaMaxPerMinute: Number(process.env.RATE_LIMIT_MEDIA_PER_MINUTE || 10),
   globalMaxPerMinute: Number(process.env.RATE_LIMIT_GLOBAL_PER_MINUTE || 120),
 });
+
+const NOT_APPROVED =
+  "Media is only generated for story worlds that passed this studio's safety check.";
 
 export function createApp() {
   const app = new Hono();
@@ -127,11 +133,19 @@ export function createApp() {
     return next();
   });
 
+  app.use(
+    "/api/*",
+    bodyLimit({
+      maxSize: 9_000_000,
+      onError: (c) => c.json({ error: "That upload is too large." }, 413),
+    }),
+  );
+
   app.get("/api/health", (c) => {
     return c.json({
       ok: true,
       service: "world-of-wonder",
-      operatorPolicy: "18+ adult-operated authoring & storytime studio",
+      operatorPolicy: ADULTS_ONLY_LINE,
       gemini: getGeminiStatus(),
       timestamp: new Date().toISOString(),
     });
@@ -181,11 +195,16 @@ export function createApp() {
           422,
         );
       }
-      const message =
-        err instanceof Error ? err.message : "Failed to conjure world";
-      const status = message.includes("GEMINI_API_KEY") ? 503 : 500;
       console.error("[world-of-wonder] /api/world/generate error:", err);
-      return c.json({ error: message }, status);
+      const message = err instanceof Error ? err.message : "";
+      if (message.includes("GEMINI_API_KEY")) {
+        return c.json({ error: message }, 503);
+      }
+      // Upstream errors are raw API JSON: log them, show the presenter plain words
+      return c.json(
+        { error: "The story world could not be created just now. Please try again." },
+        502,
+      );
     }
   });
 
@@ -196,12 +215,21 @@ export function createApp() {
       if (!parsed.success) {
         return c.json({ error: "Invalid blueprint payload" }, 400);
       }
+      if (!isApprovedBlueprint(parsed.data, json?.mediaToken)) {
+        return c.json({ error: NOT_APPROVED }, 403);
+      }
       const result = await generateNarrationForBlueprint(parsed.data);
       return c.json(result);
     } catch (err) {
-      const message =
-        err instanceof Error ? err.message : "Narration synthesis failed";
-      return c.json({ error: message }, 500);
+      console.error("[world-of-wonder] /api/world/narration error:", err);
+      const message = err instanceof Error ? err.message : "";
+      if (message.includes("GEMINI_API_KEY")) {
+        return c.json({ error: message }, 503);
+      }
+      return c.json(
+        { error: "Narration could not be generated just now." },
+        502,
+      );
     }
   });
 
@@ -212,12 +240,21 @@ export function createApp() {
       if (!parsed.success) {
         return c.json({ error: "Invalid blueprint payload" }, 400);
       }
+      if (!isApprovedBlueprint(parsed.data, json?.mediaToken)) {
+        return c.json({ error: NOT_APPROVED }, 403);
+      }
       const result = await generateSpriteForBlueprint(parsed.data);
       return c.json(result);
     } catch (err) {
-      const message =
-        err instanceof Error ? err.message : "Sprite synthesis failed";
-      return c.json({ error: message }, 500);
+      console.error("[world-of-wonder] /api/world/sprite error:", err);
+      const message = err instanceof Error ? err.message : "";
+      if (message.includes("GEMINI_API_KEY")) {
+        return c.json({ error: message }, 503);
+      }
+      return c.json(
+        { error: "Story illustration could not be generated just now." },
+        502,
+      );
     }
   });
 
@@ -239,9 +276,15 @@ export function createApp() {
       );
       return c.json(result);
     } catch (err) {
-      const message =
-        err instanceof Error ? err.message : "Transcription failed";
-      return c.json({ error: message }, 500);
+      console.error("[world-of-wonder] /api/transcribe error:", err);
+      const message = err instanceof Error ? err.message : "";
+      if (message.includes("GEMINI_API_KEY")) {
+        return c.json({ error: message }, 503);
+      }
+      return c.json(
+        { error: "Could not transcribe that recording just now. Please try again." },
+        502,
+      );
     }
   });
 

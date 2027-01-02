@@ -4,6 +4,7 @@ import {
   DECISION_RUBRICS,
   type AudiencePresetId,
 } from "../shared/principles.js";
+import { signBlueprint, verifyBlueprint } from "./security.js";
 import {
   WorldBlueprintSchema,
   type DecisionCheckItem,
@@ -251,6 +252,71 @@ async function withBackoff<T>(
   throw lastErr;
 }
 
+/** How long the primary world model gets before the fallback starts alongside it. */
+const WORLD_HEDGE_MS = 4_000;
+
+/**
+ * Starts the backup after `hedgeMs`, or at once if the primary fails, and
+ * returns the first success. The slower call is cancelled.
+ */
+export async function raceWithHedge<T>(
+  primary: (signal: AbortSignal) => Promise<T>,
+  backup: (signal: AbortSignal) => Promise<T>,
+  hedgeMs: number,
+): Promise<{ value: T; winner: "primary" | "backup" }> {
+  const cancel = new AbortController();
+  let timer: NodeJS.Timeout | undefined;
+  let startBackup = () => {};
+  const backupDue = new Promise<void>((resolve) => {
+    startBackup = resolve;
+    timer = setTimeout(resolve, hedgeMs);
+  });
+  try {
+    return await Promise.any([
+      primary(cancel.signal).then(
+        (value) => ({ value, winner: "primary" as const }),
+        (err) => {
+          console.warn(
+            "[world-of-wonder] Primary world model failed:",
+            err instanceof Error ? err.message : err,
+          );
+          startBackup();
+          throw err;
+        },
+      ),
+      backupDue.then(async () => {
+        cancel.signal.throwIfAborted();
+        return { value: await backup(cancel.signal), winner: "backup" as const };
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+    cancel.abort();
+  }
+}
+
+/** Bounds calls that do not accept an abort signal. */
+async function withTimeout<T>(
+  work: Promise<T>,
+  ms: number,
+  label: string,
+): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    return await Promise.race([
+      work,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(
+          () => reject(new Error(`${label} timed out after ${ms}ms`)),
+          ms,
+        );
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 function clamp(n: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, n));
 }
@@ -259,11 +325,34 @@ function sanitizeHex(hex: string, fallback: string): string {
   return /^#[0-9a-fA-F]{6}$/.test(hex) ? hex : fallback;
 }
 
+/** Story text must come from the model: never substitute canned prose for it. */
+const REQUIRED_STORY_FIELDS = [
+  "narration",
+  "observedSummary",
+  "imaginedTwist",
+  "wonderQuestion",
+] as const;
+
+/**
+ * Cosmetic fields (palette, terrain, biome...) are repaired with defaults.
+ * Missing title, subject or story text throws, so the caller can fail over
+ * instead of presenting filler as generated (and then "verified") content.
+ */
 export function normalizeBlueprint(raw: unknown): WorldBlueprint {
   const obj = (raw && typeof raw === "object" ? raw : {}) as Record<
     string,
     any
   >;
+  const isText = (v: unknown) => typeof v === "string" && v.trim().length > 0;
+  const missing = [
+    ...["title", "subject"].filter((k) => !isText(obj[k])),
+    ...REQUIRED_STORY_FIELDS.filter((k) => !isText(obj.storyBeat?.[k])).map(
+      (k) => `storyBeat.${k}`,
+    ),
+  ];
+  if (missing.length > 0) {
+    throw new Error(`Model reply is missing story content: ${missing.join(", ")}`);
+  }
   const notes = obj.presenterNotes || obj.grownUpNotes || {};
 
   const normalized = {
@@ -448,6 +537,9 @@ export function buildAuditPayload(blueprint: WorldBlueprint): {
     "storyBeat.wonderQuestion",
     "mutationChips",
     "artPrompt",
+    "focalSculpture.label",
+    "presenterNotes.steamConcepts",
+    "presenterNotes.epistemicNote",
     "presenterNotes.offlineActivity",
   ];
   const payloadSummary = JSON.stringify({
@@ -459,6 +551,9 @@ export function buildAuditPayload(blueprint: WorldBlueprint): {
     wonderQuestion: blueprint.storyBeat.wonderQuestion,
     mutationChips: blueprint.mutationChips,
     artPrompt: blueprint.artPrompt,
+    focalLabel: blueprint.focalSculpture.label,
+    steamConcepts: blueprint.presenterNotes.steamConcepts,
+    epistemicNote: blueprint.presenterNotes.epistemicNote,
     offlineActivityTitle: blueprint.presenterNotes.offlineActivityTitle,
     offlineMaterials: blueprint.presenterNotes.offlineMaterials,
     offlineSteps: blueprint.presenterNotes.offlineSteps,
@@ -669,53 +764,45 @@ async function generateBlueprint(
   }
   contents.push({ text: userInstructions });
 
-  let modelUsed = MODELS.world;
-  let response;
-  try {
-    response = await withBackoff(
+  // Parsing is part of the attempt: an empty, truncated or malformed reply
+  // fails over to the second model just like a network error does.
+  const attempt = async (
+    model: string,
+    timeoutMs: number,
+    retries: number,
+    cancel: AbortSignal,
+  ) => {
+    const response = await withBackoff(
       () =>
         ai.models.generateContent({
-          model: MODELS.world,
+          model,
           contents,
           config: {
             systemInstruction,
             responseMimeType: "application/json",
             responseJsonSchema: WORLD_BLUEPRINT_JSON_SCHEMA,
             temperature: 0.85,
-            abortSignal: AbortSignal.timeout(11_000),
+            abortSignal: AbortSignal.any([
+              cancel,
+              AbortSignal.timeout(timeoutMs),
+            ]),
           },
         }),
-      1,
+      retries,
       400,
     );
-  } catch (err) {
-    console.warn(
-      `[world-of-wonder] Primary world model (${MODELS.world}) timed out or errored, failing over to ${MODELS.worldFallback}:`,
-      err instanceof Error ? err.message : err,
-    );
-    modelUsed = MODELS.worldFallback;
-    response = await withBackoff(() =>
-      ai.models.generateContent({
-        model: MODELS.worldFallback,
-        contents,
-        config: {
-          systemInstruction,
-          responseMimeType: "application/json",
-          responseJsonSchema: WORLD_BLUEPRINT_JSON_SCHEMA,
-          temperature: 0.85,
-          abortSignal: AbortSignal.timeout(20_000),
-        },
-      }),
-    );
-  }
+    return normalizeBlueprint(JSON.parse(response.text || "{}"));
+  };
 
-  const rawText = response.text || "{}";
-  const parsed = JSON.parse(rawText);
-  const blueprint = normalizeBlueprint(parsed);
+  const { value: blueprint, winner } = await raceWithHedge(
+    (signal) => attempt(MODELS.world, 20_000, 1, signal),
+    (signal) => attempt(MODELS.worldFallback, 20_000, 2, signal),
+    WORLD_HEDGE_MS,
+  );
 
   return {
     blueprint,
-    modelUsed,
+    modelUsed: winner === "primary" ? MODELS.world : MODELS.worldFallback,
     latencyMs: Date.now() - started,
   };
 }
@@ -725,7 +812,12 @@ function createLiveDecisionAdapters(ai: GoogleGenAI): DecisionGateAdapters {
     async runDecisionsApi(model, input, questions) {
       const decisionAi = createClient("v1beta");
       const res = await withBackoff(
-        () => decisionAi.decisions.create({ model, input, questions }),
+        () =>
+          withTimeout(
+            decisionAi.decisions.create({ model, input, questions }),
+            8_000,
+            "Decisions API",
+          ),
         1,
         250,
       );
@@ -743,6 +835,7 @@ function createLiveDecisionAdapters(ai: GoogleGenAI): DecisionGateAdapters {
             config: {
               temperature: 0,
               maxOutputTokens: 8,
+              abortSignal: AbortSignal.timeout(8_000),
             },
           }),
         1,
@@ -779,6 +872,7 @@ async function generateHeroSprite(
           contents: prompt,
           config: {
             responseModalities: ["IMAGE"],
+            abortSignal: AbortSignal.timeout(45_000),
           },
         }),
       1,
@@ -833,6 +927,7 @@ async function generateNarrationAudio(
           contents: `Read aloud warmly, gently, and with quiet wonder like a fireside storybook narrator:\n\n${spokenText}`,
           config: {
             responseModalities: ["AUDIO"],
+            abortSignal: AbortSignal.timeout(30_000),
             speechConfig: {
               voiceConfig: {
                 prebuiltVoiceConfig: {
@@ -875,6 +970,14 @@ async function generateNarrationAudio(
       latencyMs: Date.now() - started,
     };
   }
+}
+
+/** True only for an unmodified blueprint this server generated and safety-passed. */
+export function isApprovedBlueprint(
+  blueprint: WorldBlueprint,
+  token: unknown,
+): boolean {
+  return verifyBlueprint(blueprint, token, getApiKey());
 }
 
 export async function generateSpriteForBlueprint(blueprint: WorldBlueprint) {
@@ -927,12 +1030,17 @@ export async function generateWorldExperience(
     }
   }
 
+  // Media is only ever generated for a story whose safety check passed.
+  const safetyPassed =
+    gateResult.audit.checks.find((c) => c.id === "audience_safe")?.status ===
+    "passed";
+
   // 3. Optional inline media (progressive frontend fetches these asynchronously)
   const [spriteResult, ttsResult] = await Promise.all([
-    req.wantSprite === true
+    safetyPassed && req.wantSprite === true
       ? generateHeroSprite(ai, bpResult.blueprint)
       : Promise.resolve({ dataUrl: null, modelUsed: null, latencyMs: null }),
-    req.wantNarration === true
+    safetyPassed && req.wantNarration === true
       ? generateNarrationAudio(bpResult.blueprint)
       : Promise.resolve({
           audioBase64: null,
@@ -949,6 +1057,9 @@ export async function generateWorldExperience(
     interactionId: `wow_${Date.now().toString(36)}`,
     blueprint: bpResult.blueprint,
     guardrails: gateResult.audit,
+    mediaToken: safetyPassed
+      ? signBlueprint(bpResult.blueprint, getApiKey())
+      : null,
     heroSpriteDataUrl: spriteResult.dataUrl,
     narrationAudioBase64: ttsResult.audioBase64,
     narrationMimeType: ttsResult.mimeType,
