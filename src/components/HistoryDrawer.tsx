@@ -1,5 +1,5 @@
 import { Clock, ExternalLink, Trash2, X } from "lucide-react";
-import type { CreationHistoryItem } from "../lib/history";
+import { publishedLinksOf, type CreationHistoryItem } from "../lib/history";
 
 interface HistoryDrawerProps {
   open: boolean;
@@ -70,6 +70,7 @@ export function HistoryDrawer({
               const latest = item.chapters[item.chapters.length - 1];
               const thumb =
                 latest?.heroSpriteDataUrl || latest?.stageSnapshotDataUrl;
+              const link = publishedLinksOf(item).at(-1);
               return (
                 <article key={item.id} className="history-card">
                   {thumb && (
@@ -105,9 +106,9 @@ export function HistoryDrawer({
                       >
                         Open on Stage
                       </button>
-                      {item.publishedUrl && (
+                      {link && (
                         <a
-                          href={item.publishedUrl}
+                          href={link.url}
                           target="_blank"
                           rel="noreferrer"
                           className="history-link-btn"

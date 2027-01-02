@@ -50,8 +50,11 @@ import {
   clearCreationHistory,
   deleteCreationHistoryItem,
   loadCreationHistory,
+  publishedLinksOf,
+  saveCreationHistory,
   upsertCreationHistory,
   type CreationHistoryItem,
+  type PublishedLink,
 } from "./lib/history";
 import type { KeepsakeChapter } from "./lib/keepsake";
 
@@ -85,6 +88,8 @@ export function App() {
   const [progressStep, setProgressStep] = useState(0);
   const [activePrompt, setActivePrompt] = useState<string | null>(null);
   const [sessionId, setSessionId] = useState<string>(() => `sess_${Date.now()}`);
+  const sessionIdRef = useRef(sessionId);
+  sessionIdRef.current = sessionId;
 
   const [blueprint, setBlueprint] = useState<WorldBlueprint | null>(null);
   const [interactionId, setInteractionId] = useState<string | null>(null);
@@ -113,7 +118,7 @@ export function App() {
     loadCreationHistory(),
   );
   const [includePrompts, setIncludePrompts] = useState(false);
-  const [publishedUrl, setPublishedUrl] = useState<string | null>(null);
+  const [published, setPublished] = useState<PublishedLink[]>([]);
 
   const [presenterOpen, setPresenterOpen] = useState(false);
   const [systemOpen, setSystemOpen] = useState(false);
@@ -121,6 +126,7 @@ export function App() {
 
   const [muted, setMuted] = useState(false);
   const [speaking, setSpeaking] = useState(false);
+  const [narrationLoading, setNarrationLoading] = useState(false);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
 
   useEffect(() => {
@@ -142,10 +148,10 @@ export function App() {
         visualQuality,
         updatedAt: new Date().toISOString(),
         chapters,
-        publishedUrl,
+        published,
       }),
     );
-  }, [chapters, publishedUrl, sessionId, ageGroup, visualQuality, activePrompt]);
+  }, [chapters, published, sessionId, ageGroup, visualQuality, activePrompt]);
 
   useEffect(() => {
     void fetchHealth()
@@ -185,9 +191,11 @@ export function App() {
     activeAbortRef.current?.abort();
     activeAbortRef.current = new AbortController();
     stopProgressTicker();
+    setNarrationLoading(false);
     if (snapshotTimerRef.current !== null) {
       window.clearTimeout(snapshotTimerRef.current);
       snapshotTimerRef.current = null;
+      // Steering away mid-bloom: keep the picture we have for that chapter
       pendingSnapshotRef.current?.();
     }
     return {
@@ -212,7 +220,6 @@ export function App() {
     setPhase("wireframe");
     setHeroSpriteDataUrl(null);
     setSceneSkippedReason(null);
-    setPublishedUrl(null);
     stopNarration();
     setSpeaking(false);
     playWireframeChime(mutedRef.current);
@@ -255,6 +262,7 @@ export function App() {
           createdAt: new Date().toISOString(),
           prompt: opts.prompt,
           mediaToken: res.mediaToken,
+          guardrails: res.guardrails,
           blueprint: res.blueprint,
           stageSnapshotDataUrl: null,
           heroSpriteDataUrl: null,
@@ -337,7 +345,11 @@ export function App() {
               setChapters((prev) =>
                 prev.map((ch) =>
                   ch.id === chapterId
-                    ? { ...ch, heroSpriteDataUrl: sp.dataUrl }
+                    ? {
+                        ...ch,
+                        heroSpriteDataUrl: sp.dataUrl,
+                        imageToken: sp.imageToken ?? null,
+                      }
                     : ch,
                 ),
               );
@@ -388,14 +400,36 @@ export function App() {
     }
   };
 
-  const handleReplay = () => {
-    if (!blueprint) return;
+  const handleReplay = async () => {
+    if (!blueprint || narrationLoading) return;
     setMuted(false);
     mutedRef.current = false;
     const spoken = `${blueprint.storyBeat.narration} ${blueprint.storyBeat.wonderQuestion}`;
+    let audio = lastAudio;
+
+    // A story reopened from History has no recording yet, so make one
+    const mediaToken = chapters.at(-1)?.mediaToken;
+    if (!audio.base64 && mediaToken) {
+      const seq = requestSeqRef.current;
+      setNarrationLoading(true);
+      try {
+        const tts = await fetchWorldNarration(
+          blueprint,
+          mediaToken,
+          activeAbortRef.current?.signal,
+        );
+        audio = { base64: tts.audioBase64, mimeType: tts.mimeType };
+      } catch {
+        // Fall through to the browser's own voice
+      }
+      if (seq !== requestSeqRef.current) return;
+      setNarrationLoading(false);
+      setLastAudio(audio);
+      if (mutedRef.current) return;
+    }
     void playNarration(
-      lastAudio.base64,
-      lastAudio.mimeType,
+      audio.base64,
+      audio.mimeType,
       spoken,
       false,
       setSpeaking,
@@ -415,7 +449,7 @@ export function App() {
     setGuardrails(null);
     setChapters([]);
     setActivePrompt(null);
-    setPublishedUrl(null);
+    setPublished([]);
     setSessionId(`sess_${Date.now()}`);
     setPhase("idle");
     setErrorBanner(null);
@@ -423,10 +457,17 @@ export function App() {
   };
 
   const handleLoadHistoryItem = (item: CreationHistoryItem) => {
-    cancelPendingAsync();
-    stopNarration();
     const latest = item.chapters[item.chapters.length - 1];
     if (!latest) return;
+    const { seq } = cancelPendingAsync();
+    stopNarration();
+    setSpeaking(false);
+    setBusy(false);
+    setErrorBanner(null);
+    setLastAudio({ base64: null, mimeType: null });
+    setModelsUsed([]);
+    setTimingsMs(null);
+    setSceneSkippedReason(null);
     setSessionId(item.id);
     setAgeGroup(item.ageGroup);
     setVisualQuality(item.visualQuality);
@@ -435,18 +476,69 @@ export function App() {
     setInteractionId(latest.id);
     setHeroSpriteDataUrl(latest.heroSpriteDataUrl);
     setActivePrompt(latest.prompt || item.initialPrompt);
-    setPublishedUrl(item.publishedUrl || null);
-    setGuardrails(null);
+    setPublished(publishedLinksOf(item));
+    setGuardrails(latest.guardrails ?? null);
     setPhase("blooming");
-    window.setTimeout(() => setPhase("alive"), 1400);
+    window.setTimeout(() => {
+      if (seq === requestSeqRef.current) setPhase("alive");
+    }, 1400);
   };
 
+  // Publishing takes a moment, and another story may be open by the time it ends
+  const handlePublishedChange = (
+    storyId: string,
+    update: (links: PublishedLink[]) => PublishedLink[],
+  ) => {
+    if (storyId === sessionIdRef.current) {
+      setPublished(update);
+      return;
+    }
+    setHistoryItems((prev) => {
+      const next = prev.map((item) =>
+        item.id === storyId
+          ? { ...item, published: update(publishedLinksOf(item)) }
+          : item,
+      );
+      saveCreationHistory(next);
+      return next;
+    });
+  };
+
+  const keepsPublishedPages = (items: CreationHistoryItem[]) =>
+    items.some((item) => publishedLinksOf(item).length > 0)
+      ? " KidZone pages already published stay online, and this device will lose the ability to remove them. To take a page down, open the story and use Presenter Notes first."
+      : "";
+
+  const handleDeleteHistoryItem = (id: string) => {
+    const item = historyItems.find((x) => x.id === id);
+    if (!item) return;
+    if (!window.confirm(`Delete "${item.title}"?${keepsPublishedPages([item])}`)) {
+      return;
+    }
+    // Close it if it is on stage, or the next change would save it again
+    if (id === sessionId) handleNewWorld();
+    setHistoryItems((prev) => deleteCreationHistoryItem(prev, id));
+  };
+
+  const handleClearHistory = () => {
+    if (
+      !window.confirm(
+        `Delete every saved story on this device?${keepsPublishedPages(historyItems)}`,
+      )
+    ) {
+      return;
+    }
+    handleNewWorld();
+    setHistoryItems(clearCreationHistory());
+  };
+
+  // Projection hides the audit badge, so confirm unless this world is known to
+  // have passed. Stories saved by earlier versions have no record of it.
   const handleProject = () => {
     if (
-      guardrails &&
-      guardrails.status !== "verified" &&
+      guardrails?.status !== "verified" &&
       !window.confirm(
-        "This world has not passed every check. Have you read it through, and do you still want to project it?",
+        "There is no record of this world passing every check. Have you read it through, and do you still want to project it?",
       )
     ) {
       return;
@@ -636,8 +728,8 @@ export function App() {
             <LivingWowMark className="welcome-living-canvas" />
           </div>
           <div className="welcome-badge">
-            <Sparkles size={14} /> Presenter Studio · Adults 18+ only · Gemini
-            Helium · Decision 2 · Flash TTS
+            <Sparkles size={14} /> Presenter Studio · Adults 18+ only ·
+            Powered by Gemini
           </div>
           <h2>Build a living story world in real time.</h2>
           <p>
@@ -655,9 +747,10 @@ export function App() {
           busy={busy}
           muted={muted}
           speaking={speaking}
+          narrationLoading={narrationLoading}
           projectionMode={projectionMode}
           onToggleMute={handleToggleMute}
-          onReplayNarration={handleReplay}
+          onReplayNarration={() => void handleReplay()}
           onMutate={(chip) =>
             handleSpark({ prompt: chip, sparkKind: "mutation" })
           }
@@ -689,8 +782,9 @@ export function App() {
         chapters={chapters}
         includePrompts={includePrompts}
         onIncludePromptsChange={setIncludePrompts}
-        publishedUrl={publishedUrl}
-        onPublishedUrl={setPublishedUrl}
+        published={published}
+        storyId={sessionId}
+        onPublishedChange={handlePublishedChange}
       />
 
       <SystemDrawer
@@ -707,10 +801,8 @@ export function App() {
         onClose={() => setHistoryOpen(false)}
         items={historyItems}
         onLoadItem={handleLoadHistoryItem}
-        onDeleteItem={(id) =>
-          setHistoryItems((prev) => deleteCreationHistoryItem(prev, id))
-        }
-        onClearAll={() => setHistoryItems(clearCreationHistory())}
+        onDeleteItem={handleDeleteHistoryItem}
+        onClearAll={handleClearHistory}
       />
     </div>
   );

@@ -619,7 +619,15 @@ export const WonderStage = forwardRef<WonderStageHandle, WonderStageProps>(
         if (!ctx) return null;
         try {
           ctx.renderer.render(ctx.scene, ctx.camera);
-          return ctx.renderer.domElement.toDataURL("image/jpeg", 0.88);
+          const canvas = ctx.renderer.domElement;
+          const scale = Math.min(1, 1280 / canvas.width);
+          const copy = document.createElement("canvas");
+          copy.width = Math.round(canvas.width * scale);
+          copy.height = Math.round(canvas.height * scale);
+          const ctx2d = copy.getContext("2d");
+          if (!ctx2d) return null;
+          ctx2d.drawImage(canvas, 0, 0, copy.width, copy.height);
+          return copy.toDataURL("image/jpeg", 0.82);
         } catch {
           return null;
         }

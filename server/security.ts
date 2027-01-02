@@ -23,6 +23,24 @@ export function verifyBlueprint(
   return expected.length === actual.length && timingSafeEqual(expected, actual);
 }
 
+/** Binds a generated picture to the story it was made for. */
+export function signSceneImage(
+  dataUrl: string,
+  blueprint: unknown,
+  secret: string,
+): string {
+  return signBlueprint({ sceneImage: dataUrl, blueprint }, secret);
+}
+
+export function verifySceneImage(
+  dataUrl: string,
+  blueprint: unknown,
+  token: unknown,
+  secret: string,
+): boolean {
+  return verifyBlueprint({ sceneImage: dataUrl, blueprint }, token, secret);
+}
+
 export type TrustProxy = false | "forwarded" | "cloudflare";
 
 /**

@@ -7,7 +7,13 @@ import {
   type ListenerAgeGroupId,
   type VisualQualityModeId,
 } from "../shared/principles.js";
-import { signBlueprint, verifyBlueprint } from "./security.js";
+import { toCompactSceneImage } from "./sceneImage.js";
+import {
+  signBlueprint,
+  signSceneImage,
+  verifyBlueprint,
+  verifySceneImage,
+} from "./security.js";
 import {
   WorldBlueprintSchema,
   type DecisionCheckItem,
@@ -903,9 +909,8 @@ async function generateHeroSprite(
     const parts = res.candidates?.[0]?.content?.parts || [];
     for (const part of parts) {
       if (part.inlineData?.data) {
-        const mime = part.inlineData.mimeType || "image/png";
         return {
-          dataUrl: `data:${mime};base64,${part.inlineData.data}`,
+          dataUrl: await toCompactSceneImage(part.inlineData.data),
           modelUsed: MODELS.image,
           latencyMs: Date.now() - started,
         };
@@ -1020,7 +1025,27 @@ export async function generateSpriteForBlueprint(
   visualQuality: VisualQualityModeId = "photoreal_living",
 ) {
   const ai = createClient();
-  return generateHeroSprite(ai, blueprint, visualQuality);
+  const result = await generateHeroSprite(ai, blueprint, visualQuality);
+  return {
+    ...result,
+    /** Proves this server made the image for this story; needed to publish it. */
+    imageToken: result.dataUrl
+      ? signSceneImage(result.dataUrl, blueprint, getApiKey())
+      : null,
+  };
+}
+
+export function isApprovedSceneImage(
+  dataUrl: string,
+  blueprint: WorldBlueprint,
+  token: unknown,
+): boolean {
+  return verifySceneImage(dataUrl, blueprint, token, getApiKey());
+}
+
+/** Server-side secret behind every signature this app issues. */
+export function getSigningSecret(): string {
+  return getApiKey();
 }
 
 export async function generateNarrationForBlueprint(blueprint: WorldBlueprint) {

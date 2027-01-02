@@ -13,8 +13,10 @@ import {
   type ListenerAgeGroupId,
 } from "../../shared/principles";
 import type { WorldBlueprint } from "../../shared/worldSchema";
-import { publishPresentation } from "../lib/api";
+import { publishPresentation, removePresentation } from "../lib/api";
+import type { PublishedLink } from "../lib/history";
 import type { KeepsakeChapter } from "../lib/keepsake";
+import { DeviceLockPanel } from "./DeviceLock";
 import { openPrintableKeepsake } from "../lib/keepsake";
 
 interface GrownUpDrawerProps {
@@ -25,8 +27,12 @@ interface GrownUpDrawerProps {
   chapters: KeepsakeChapter[];
   includePrompts: boolean;
   onIncludePromptsChange: (val: boolean) => void;
-  publishedUrl: string | null;
-  onPublishedUrl: (url: string) => void;
+  storyId: string;
+  published: PublishedLink[];
+  onPublishedChange: (
+    storyId: string,
+    update: (links: PublishedLink[]) => PublishedLink[],
+  ) => void;
 }
 
 export function GrownUpDrawer({
@@ -37,12 +43,13 @@ export function GrownUpDrawer({
   chapters,
   includePrompts,
   onIncludePromptsChange,
-  publishedUrl,
-  onPublishedUrl,
+  storyId,
+  published,
+  onPublishedChange,
 }: GrownUpDrawerProps) {
   const [publishing, setPublishing] = useState(false);
   const [publishError, setPublishError] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
+  const [copiedUrl, setCopiedUrl] = useState<string | null>(null);
 
   if (!open) return null;
 
@@ -54,21 +61,20 @@ export function GrownUpDrawer({
     setPublishError(null);
     try {
       const res = await publishPresentation({
-        title:
-          blueprint?.title ||
-          publishableChapters[0].blueprint.title ||
-          "World of Wonder Story",
         ageGroup,
-        includePrompts,
         chapters: publishableChapters.map((ch) => ({
           id: ch.id,
-          prompt: ch.prompt,
           blueprint: ch.blueprint,
           mediaToken: ch.mediaToken!,
-          sceneImageDataUrl: ch.heroSpriteDataUrl || ch.stageSnapshotDataUrl,
+          // Without a signed picture, KidZone draws the 3D world itself
+          sceneImageDataUrl: ch.imageToken ? ch.heroSpriteDataUrl : null,
+          imageToken: (ch.heroSpriteDataUrl && ch.imageToken) || null,
         })),
       });
-      onPublishedUrl(res.url);
+      onPublishedChange(storyId, (links) => [
+        ...links,
+        { id: res.id, url: res.url, deleteCode: res.deleteCode },
+      ]);
     } catch (err) {
       setPublishError(
         err instanceof Error ? err.message : "Could not publish link right now.",
@@ -78,11 +84,32 @@ export function GrownUpDrawer({
     }
   };
 
+  const handleRemove = async (link: PublishedLink) => {
+    if (!link.deleteCode) return;
+    if (!window.confirm("Take this page off KidZone? The link will stop working.")) {
+      return;
+    }
+    setPublishing(true);
+    setPublishError(null);
+    try {
+      await removePresentation(link.id, link.deleteCode);
+      onPublishedChange(storyId, (links) =>
+        links.filter((x) => x.id !== link.id),
+      );
+    } catch (err) {
+      setPublishError(
+        err instanceof Error ? err.message : "Could not remove that page.",
+      );
+    } finally {
+      setPublishing(false);
+    }
+  };
+
   const handleCopy = async (url: string) => {
     try {
       await navigator.clipboard.writeText(url);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 2000);
+      setCopiedUrl(url);
+      window.setTimeout(() => setCopiedUrl(null), 2000);
     } catch {
       // ignore clipboard restrictions
     }
@@ -164,7 +191,8 @@ export function GrownUpDrawer({
                   onChange={(e) => onIncludePromptsChange(e.target.checked)}
                 />
                 <span>
-                  Include original prompt text in PDF packet &amp; KidZone link
+                  Include original prompt text in PDF packet (never shown on
+                  KidZone)
                 </span>
               </label>
 
@@ -194,7 +222,7 @@ export function GrownUpDrawer({
                   <Share2 size={16} />
                   <span>
                     {publishing
-                      ? "Publishing to KidZone…"
+                      ? "Updating KidZone…"
                       : "Create KidZone Presentation Link"}
                   </span>
                 </button>
@@ -204,34 +232,52 @@ export function GrownUpDrawer({
                 <p className="inline-err-small">{publishError}</p>
               )}
 
-              {publishedUrl && (
+              {published.length > 0 && (
                 <div className="published-link-box">
                   <span className="published-label">
-                    Read-only KidZone link (no AI studio / no Gemini API):
+                    Read-only KidZone pages (no AI studio / no Gemini API):
                   </span>
-                  <div className="published-link-row">
-                    <a
-                      href={publishedUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="published-url"
-                    >
-                      {publishedUrl} <ExternalLink size={12} />
-                    </a>
-                    <button
-                      type="button"
-                      className="copy-mini-btn"
-                      onClick={() => handleCopy(publishedUrl)}
-                    >
-                      {copied ? <Check size={13} /> : <Copy size={13} />}
-                      <span>{copied ? "Copied" : "Copy"}</span>
-                    </button>
-                  </div>
+                  {published.map((link) => (
+                    <div key={link.url} className="published-link-row">
+                      <a
+                        href={link.url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="published-url"
+                      >
+                        {link.url} <ExternalLink size={12} />
+                      </a>
+                      <button
+                        type="button"
+                        className="copy-mini-btn"
+                        onClick={() => handleCopy(link.url)}
+                      >
+                        {copiedUrl === link.url ? (
+                          <Check size={13} />
+                        ) : (
+                          <Copy size={13} />
+                        )}
+                        <span>{copiedUrl === link.url ? "Copied" : "Copy"}</span>
+                      </button>
+                      {link.deleteCode && (
+                        <button
+                          type="button"
+                          className="text-danger-btn"
+                          onClick={() => void handleRemove(link)}
+                          disabled={publishing}
+                        >
+                          Remove
+                        </button>
+                      )}
+                    </div>
+                  ))}
                 </div>
               )}
             </section>
           </div>
         )}
+
+        <DeviceLockPanel />
       </aside>
     </div>
   );

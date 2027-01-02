@@ -1,8 +1,8 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import App from "./App";
-import { AdultGate } from "./components/AdultGate";
+import { UnlockPage } from "./components/DeviceLock";
 import { KidZoneViewer } from "./components/KidZoneViewer";
+import { StudioEntry } from "./components/StudioEntry";
 import "./styles.css";
 
 function resolveRootView() {
@@ -16,11 +16,9 @@ function resolveRootView() {
     return <KidZoneViewer presentationId={match ? match[1] : null} />;
   }
 
-  return (
-    <AdultGate>
-      <App />
-    </AdultGate>
-  );
+  if (/^\/unlock\/?$/.test(path)) return <UnlockPage />;
+
+  return <StudioEntry />;
 }
 
 createRoot(document.getElementById("root")!).render(

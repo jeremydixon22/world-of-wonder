@@ -4,6 +4,13 @@ import type {
 } from "../../shared/principles";
 import type { KeepsakeChapter } from "./keepsake";
 
+export interface PublishedLink {
+  id: string;
+  url: string;
+  /** Null for pages published before removal codes existed. */
+  deleteCode: string | null;
+}
+
 export interface CreationHistoryItem {
   id: string;
   title: string;
@@ -12,6 +19,8 @@ export interface CreationHistoryItem {
   visualQuality: VisualQualityModeId;
   updatedAt: string;
   chapters: KeepsakeChapter[];
+  published?: PublishedLink[];
+  /** Written by earlier versions; read through publishedLinksOf. */
   publishedUrl?: string | null;
 }
 
@@ -29,30 +38,50 @@ export function loadCreationHistory(): CreationHistoryItem[] {
   }
 }
 
+export function publishedLinksOf(item: CreationHistoryItem): PublishedLink[] {
+  if (item.published) return item.published;
+  if (!item.publishedUrl) return [];
+  const id = item.publishedUrl.split("/").pop() || "";
+  return [{ id, url: item.publishedUrl, deleteCode: null }];
+}
+
+function hasPictures(item: CreationHistoryItem): boolean {
+  return item.chapters.some(
+    (ch) => ch.stageSnapshotDataUrl || ch.heroSpriteDataUrl,
+  );
+}
+
+function withoutPictures(item: CreationHistoryItem): CreationHistoryItem {
+  return {
+    ...item,
+    chapters: item.chapters.map((ch) => ({
+      ...ch,
+      stageSnapshotDataUrl: null,
+      heroSpriteDataUrl: null,
+      imageToken: null,
+    })),
+  };
+}
+
+/**
+ * Browsers allow about 5 MB here. When it runs out, give up pictures from the
+ * oldest story first, and only then whole stories, so the newest always saves.
+ */
 export function saveCreationHistory(items: CreationHistoryItem[]): void {
-  const trimmed = items.slice(0, MAX_ITEMS);
-  try {
-    window.localStorage.setItem(HISTORY_KEY, JSON.stringify(trimmed));
-  } catch {
-    // If large inline snapshots exceed localStorage quota, retry keeping only latest 6 thumbnails
-    const compact = trimmed.map((item, idx) =>
-      idx < 4
-        ? item
-        : {
-            ...item,
-            chapters: item.chapters.map((ch) => ({
-              ...ch,
-              stageSnapshotDataUrl: null,
-              heroSpriteDataUrl: null,
-            })),
-          },
-    );
+  let kept = items.slice(0, MAX_ITEMS);
+  while (kept.length > 0) {
     try {
-      window.localStorage.setItem(HISTORY_KEY, JSON.stringify(compact));
+      window.localStorage.setItem(HISTORY_KEY, JSON.stringify(kept));
+      return;
     } catch {
-      // Ignore storage full errors cleanly
+      const oldest = kept.map(hasPictures).lastIndexOf(true);
+      kept =
+        oldest >= 0
+          ? kept.map((it, i) => (i === oldest ? withoutPictures(it) : it))
+          : kept.slice(0, -1);
     }
   }
+  clearCreationHistory();
 }
 
 export function upsertCreationHistory(

@@ -1,7 +1,20 @@
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { ChevronLeft, ChevronRight, Sparkles } from "lucide-react";
 import type { PublishedPresentation } from "../../shared/worldSchema";
 import { fetchPresentation } from "../lib/api";
+
+const KidZoneScene = lazy(() =>
+  import("./KidZoneScene").then((m) => ({ default: m.KidZoneScene })),
+);
+
+function GrownUpLink() {
+  const studioOrigin = `${window.location.protocol}//${window.location.host.replace(/^kidzone\./, "")}`;
+  return (
+    <a className="kidzone-grownup-link" href={`${studioOrigin}/unlock`}>
+      Grown-ups: unlock this device
+    </a>
+  );
+}
 
 /**
  * Isolated read-only presentation viewer for kidzone.worldofwonder.app.
@@ -15,6 +28,12 @@ export function KidZoneViewer({ presentationId }: { presentationId: string | nul
   const [chapterIdx, setChapterIdx] = useState(0);
   const [loading, setLoading] = useState(Boolean(presentationId));
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    document.title = presentation
+      ? `${presentation.title} — World of Wonder KidZone`
+      : "World of Wonder KidZone";
+  }, [presentation]);
 
   useEffect(() => {
     if (!presentationId) {
@@ -57,6 +76,7 @@ export function KidZoneViewer({ presentationId }: { presentationId: string | nul
               presentation link with you! This quiet corner is purely for
               reading and enjoying published storybooks together.
             </p>
+            <GrownUpLink />
           </div>
         </div>
       </main>
@@ -126,25 +146,23 @@ export function KidZoneViewer({ presentationId }: { presentationId: string | nul
           )}
         </header>
 
-        {chapter.sceneImageDataUrl && (
-          <div className="kidzone-scene-wrap">
+        <div className="kidzone-scene-wrap">
+          {chapter.sceneImageDataUrl ? (
             <img
               src={chapter.sceneImageDataUrl}
               alt={bp.title}
               className="kidzone-scene-img"
             />
-          </div>
-        )}
+          ) : (
+            <Suspense fallback={<div className="kidzone-scene-3d" />}>
+              <KidZoneScene blueprint={bp} />
+            </Suspense>
+          )}
+        </div>
 
         <div className="kidzone-content">
           <span className="story-subject-tag">{bp.subject}</span>
           <h1>{bp.title}</h1>
-
-          {presentation.includePrompts && chapter.prompt && (
-            <p className="kidzone-prompt-quote">
-              <strong>Our Wonder Spark:</strong> &ldquo;{chapter.prompt}&rdquo;
-            </p>
-          )}
 
           <p className="kidzone-narration">{bp.storyBeat.narration}</p>
 
@@ -174,6 +192,7 @@ export function KidZoneViewer({ presentationId }: { presentationId: string | nul
               ))}
             </ol>
           </section>
+          <GrownUpLink />
         </div>
       </article>
     </main>

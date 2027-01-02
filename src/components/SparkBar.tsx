@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Camera,
   Image as ImageIcon,
@@ -72,6 +72,19 @@ export function SparkBar({
   const streamRef = useRef<MediaStream | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const dockRef = useRef<HTMLDivElement | null>(null);
+
+  // The story card sits above this dock, whose height changes with its contents
+  useEffect(() => {
+    const dock = dockRef.current;
+    if (!dock) return;
+    const root = document.documentElement;
+    const observer = new ResizeObserver(() =>
+      root.style.setProperty("--dock-height", `${dock.offsetHeight}px`),
+    );
+    observer.observe(dock);
+    return () => observer.disconnect();
+  }, []);
 
   const closeCamera = () => {
     streamRef.current?.getTracks().forEach((t) => t.stop());
@@ -238,7 +251,7 @@ export function SparkBar({
   };
 
   return (
-    <div className="spark-dock">
+    <div className="spark-dock" ref={dockRef}>
       {cameraOpen && (
         <div className="camera-lens-card">
           <div className="camera-lens-header">

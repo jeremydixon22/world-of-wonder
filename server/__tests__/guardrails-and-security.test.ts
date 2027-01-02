@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
 import test from "node:test";
+import sharp from "sharp";
 import { buildStorytellerSystemInstruction } from "../../shared/principles.js";
+import { StoredPresentationSchema } from "../../shared/worldSchema.js";
+import { toPublicPresentation } from "../presentations.js";
+import { MAX_SCENE_IMAGE_CHARS, toCompactSceneImage } from "../sceneImage.js";
 import {
   buildAuditPayload,
   buildWorldUserInstructions,
@@ -15,6 +20,7 @@ import {
   isOriginAllowed,
   parseTrustProxy,
   signBlueprint,
+  signSceneImage,
   verifyBlueprint,
 } from "../security.js";
 
@@ -342,154 +348,209 @@ test("ageGroup, visualQuality, anti-fourth-wall rule, and widened offlineMateria
   assert.equal(bp.presenterNotes.offlineMaterials[0], longMaterial);
 });
 
-test("KidZone presentations: enforces signed chapters, strips prompts when disabled, and validates image data URLs", async () => {
-  const fs = await import("node:fs");
-  const path = await import("node:path");
-  const prevGemini = process.env.GEMINI_API_KEY;
-  const prevWow = process.env.WOW_API_KEY;
-  const prevBucket = process.env.PRESENTATIONS_BUCKET;
-  process.env.GEMINI_API_KEY = "presentation-test-secret";
-  delete process.env.WOW_API_KEY;
-  delete process.env.PRESENTATIONS_BUCKET;
-
-  const createdIds: string[] = [];
+async function withPresentationEnv(
+  run: (app: ReturnType<typeof createApp>) => Promise<void>,
+) {
+  const saved = Object.fromEntries(
+    ["GEMINI_API_KEY", "WOW_API_KEY", "PRESENTATIONS_BUCKET", "KIDZONE_ORIGIN"].map(
+      (k) => [k, process.env[k]],
+    ),
+  );
+  for (const k of Object.keys(saved)) delete process.env[k];
+  process.env.GEMINI_API_KEY = TEST_SECRET;
   try {
-    const app = createApp();
-    const validToken = signBlueprint(SAMPLE_BLUEPRINT, "presentation-test-secret");
-
-    // 1. Forged mediaToken must be rejected (403)
-    const forged = await app.request("http://localhost/api/presentations", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        title: "Spider World",
-        ageGroup: "ages_6_8",
-        includePrompts: false,
-        chapters: [
-          {
-            id: "ch1",
-            prompt: "Secret adult prompt",
-            blueprint: SAMPLE_BLUEPRINT,
-            sceneImageDataUrl: null,
-            mediaToken: "forged-token-value",
-          },
-        ],
-      }),
-    });
-    assert.equal(forged.status, 403);
-
-    // 2. Non-image data URL must be rejected (400)
-    const badImg = await app.request("http://localhost/api/presentations", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        title: "Spider World",
-        ageGroup: "ages_6_8",
-        includePrompts: false,
-        chapters: [
-          {
-            id: "ch1",
-            blueprint: SAMPLE_BLUEPRINT,
-            sceneImageDataUrl: "data:text/html;base64,PHNjcmlwdD4=",
-            mediaToken: validToken,
-          },
-        ],
-      }),
-    });
-    assert.equal(badImg.status, 400);
-
-    // 3. Valid signed chapter with includePrompts=false strips prompt on read
-    const okHidden = await app.request("http://localhost/api/presentations", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        title: "Pinecone Hall",
-        ageGroup: "ages_6_8",
-        includePrompts: false,
-        chapters: [
-          {
-            id: "ch1",
-            prompt: "Adult-only spark prompt",
-            blueprint: SAMPLE_BLUEPRINT,
-            sceneImageDataUrl: null,
-            mediaToken: validToken,
-          },
-        ],
-      }),
-    });
-    assert.equal(okHidden.status, 200);
-    const hiddenBody = (await okHidden.json()) as { id: string; url: string };
-    createdIds.push(hiddenBody.id);
-    assert.ok(hiddenBody.url.endsWith(`/p/${hiddenBody.id}`));
-
-    const fetchedHidden = await app.request(
-      `http://localhost/api/presentations/${hiddenBody.id}`,
-    );
-    assert.equal(fetchedHidden.status, 200);
-    const hiddenPres = (await fetchedHidden.json()) as {
-      includePrompts: boolean;
-      chapters: Array<{ prompt?: string }>;
-    };
-    assert.equal(hiddenPres.includePrompts, false);
-    assert.equal(hiddenPres.chapters[0]?.prompt, undefined);
-
-    // 4. Valid signed chapter with includePrompts=true preserves prompt on read
-    const okShown = await app.request("http://localhost/api/presentations", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        title: "Pinecone Hall Shown",
-        ageGroup: "ages_9_12",
-        includePrompts: true,
-        chapters: [
-          {
-            id: "ch1",
-            prompt: "Why do pinecones close in the rain?",
-            blueprint: SAMPLE_BLUEPRINT,
-            sceneImageDataUrl: "data:image/png;base64,iVBORw0KGgo=",
-            mediaToken: validToken,
-          },
-        ],
-      }),
-    });
-    assert.equal(okShown.status, 200);
-    const shownBody = (await okShown.json()) as { id: string; url: string };
-    createdIds.push(shownBody.id);
-
-    const fetchedShown = await app.request(
-      `http://localhost/api/presentations/${shownBody.id}`,
-    );
-    assert.equal(fetchedShown.status, 200);
-    const shownPres = (await fetchedShown.json()) as {
-      includePrompts: boolean;
-      chapters: Array<{ prompt?: string; sceneImageDataUrl: string | null }>;
-    };
-    assert.equal(shownPres.includePrompts, true);
-    assert.equal(shownPres.chapters[0]?.prompt, "Why do pinecones close in the rain?");
-    assert.equal(
-      shownPres.chapters[0]?.sceneImageDataUrl,
-      "data:image/png;base64,iVBORw0KGgo=",
-    );
-
-    // 5. Unknown or path-traversal IDs return 404
-    const missing = await app.request(
-      "http://localhost/api/presentations/doesnotexist999",
-    );
-    assert.equal(missing.status, 404);
-    const traversal = await app.request(
-      "http://localhost/api/presentations/..%2Fpackage.json",
-    );
-    assert.equal(traversal.status, 404);
+    await run(createApp());
   } finally {
-    for (const id of createdIds) {
-      const f = path.resolve(process.cwd(), ".local-presentations", `${id}.json`);
-      if (fs.existsSync(f)) fs.unlinkSync(f);
+    for (const [k, v] of Object.entries(saved)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
     }
-    if (prevGemini === undefined) delete process.env.GEMINI_API_KEY;
-    else process.env.GEMINI_API_KEY = prevGemini;
-    if (prevWow === undefined) delete process.env.WOW_API_KEY;
-    else process.env.WOW_API_KEY = prevWow;
-    if (prevBucket === undefined) delete process.env.PRESENTATIONS_BUCKET;
-    else process.env.PRESENTATIONS_BUCKET = prevBucket;
   }
+}
+
+const TEST_SECRET = "presentation-test-secret";
+const PNG = "data:image/png;base64,iVBORw0KGgo=";
+
+let callers = 0;
+
+/** Each call comes from a new address, so the general rate limit stays out of it. */
+function send(
+  app: ReturnType<typeof createApp>,
+  method: string,
+  url: string,
+  body: unknown,
+  cookie?: string,
+) {
+  return app.request(
+    `http://localhost${url}`,
+    {
+      method,
+      headers: {
+        "Content-Type": "application/json",
+        ...(cookie ? { Cookie: cookie } : {}),
+      },
+      body: JSON.stringify(body),
+    },
+    { incoming: { socket: { remoteAddress: `caller-${callers++}` } } },
+  );
+}
+
+test("KidZone publishes only signed stories and pictures, and can take pages down", async () => {
+  await withPresentationEnv(async (app) => {
+    const mediaToken = signBlueprint(SAMPLE_BLUEPRINT, TEST_SECRET);
+    const imageToken = signSceneImage(PNG, SAMPLE_BLUEPRINT, TEST_SECRET);
+    const chapter = {
+      id: "ch1",
+      blueprint: SAMPLE_BLUEPRINT,
+      mediaToken,
+      sceneImageDataUrl: PNG as string | null,
+      imageToken: imageToken as string | null,
+    };
+    const publish = (over: object, extra: object = {}) =>
+      send(app, "POST", "/api/presentations", {
+        ageGroup: "ages_6_8",
+        chapters: [{ ...chapter, ...over }],
+        ...extra,
+      });
+
+    assert.equal((await publish({ mediaToken: "forged-token-value" })).status, 403);
+    assert.equal((await publish({ imageToken: null })).status, 403);
+    assert.equal((await publish({ imageToken: mediaToken })).status, 403);
+    assert.equal(
+      (await publish({ sceneImageDataUrl: "data:image/png;base64,AAAA" })).status,
+      403,
+    );
+    assert.equal(
+      (await publish({ sceneImageDataUrl: "data:text/html;base64,PHM+" })).status,
+      400,
+    );
+    // A picture signed for one story cannot be attached to another
+    const other = { ...SAMPLE_BLUEPRINT, title: "Another Story" };
+    assert.equal(
+      (
+        await publish({
+          blueprint: other,
+          mediaToken: signBlueprint(other, TEST_SECRET),
+        })
+      ).status,
+      403,
+    );
+
+    const ok = await publish(
+      { prompt: "unchecked prompt", id: "unchecked id" },
+      { title: "Unchecked title", includePrompts: true },
+    );
+    assert.equal(ok.status, 200);
+    const page = (await ok.json()) as { id: string; url: string; deleteCode: string };
+    assert.ok(page.url.endsWith(`/p/${page.id}`));
+    const url = `/api/presentations/${page.id}`;
+    try {
+      const shown = await app.request(`http://localhost${url}`);
+      const text = await shown.text();
+      const body = JSON.parse(text);
+      assert.equal(body.title, SAMPLE_BLUEPRINT.title);
+      assert.equal(body.chapters[0].sceneImageDataUrl, PNG);
+      assert.ok(!/unchecked|deleteCode/i.test(text));
+
+      assert.equal((await send(app, "DELETE", url, { deleteCode: "wrong" })).status, 403);
+      assert.equal((await app.request(`http://localhost${url}`)).status, 200);
+    } finally {
+      const gone = await send(app, "DELETE", url, { deleteCode: page.deleteCode });
+      assert.equal(gone.status, 200);
+    }
+    assert.equal((await app.request(`http://localhost${url}`)).status, 404);
+
+    for (const id of ["doesnotexist999", "..%2Fpackage.json"]) {
+      const res = await app.request(`http://localhost/api/presentations/${id}`);
+      assert.equal(res.status, 404);
+    }
+  });
+});
+
+test("KidZone pages from before verification show only their signed story", () => {
+  const legacy = StoredPresentationSchema.parse({
+    id: "abcdef0123456789",
+    title: "Unchecked title",
+    includePrompts: true,
+    ageGroup: "ages_6_8",
+    createdAt: "2027-01-02T00:00:00.000Z",
+    chapters: [
+      {
+        id: "c",
+        prompt: "Unchecked prompt",
+        blueprint: SAMPLE_BLUEPRINT,
+        sceneImageDataUrl: PNG,
+      },
+    ],
+  });
+  const shown = toPublicPresentation(legacy);
+  assert.equal(shown.title, SAMPLE_BLUEPRINT.title);
+  assert.equal(shown.chapters[0].sceneImageDataUrl, null);
+  assert.ok(!JSON.stringify(shown).includes("Unchecked"));
+});
+
+test("device lock: blocks AI and publishing until the right PIN, and limits guesses", async () => {
+  await withPresentationEnv(async (app) => {
+    const status = async (cookie?: string) =>
+      (await (
+        await app.request("http://localhost/api/device-lock", {
+          headers: cookie ? { Cookie: cookie } : {},
+        })
+      ).json()) as { locked: boolean };
+    const lock = async (pin: string) => {
+      const res = await send(app, "POST", "/api/device-lock", { pin });
+      return { res, cookie: res.headers.get("set-cookie")?.split(";")[0] };
+    };
+
+    assert.equal((await status()).locked, false);
+    assert.equal((await lock("1234")).res.status, 400);
+
+    const { res, cookie } = await lock("246810");
+    assert.equal(res.status, 200);
+    assert.match(res.headers.get("set-cookie") || "", /HttpOnly/i);
+    assert.ok(!cookie?.includes("246810"));
+    assert.equal((await status(cookie)).locked, true);
+
+    for (const [method, url] of [
+      ["POST", "/api/world/generate"],
+      ["POST", "/api/world/sprite"],
+      ["POST", "/api/world/narration"],
+      ["POST", "/api/transcribe"],
+      ["POST", "/api/presentations"],
+      ["DELETE", "/api/presentations/abcdef0123456789"],
+      ["POST", "/api/device-lock"],
+    ]) {
+      const blocked = await send(app, method, url, { pin: "111111" }, cookie);
+      assert.equal(blocked.status, 423, `${method} ${url}`);
+    }
+
+    const unlock = (pin: string, c = cookie) =>
+      send(app, "POST", "/api/device-lock/unlock", { pin }, c);
+    assert.equal((await unlock("000000")).status, 403);
+    const opened = await unlock("246810");
+    assert.equal(opened.status, 200);
+    assert.match(opened.headers.get("set-cookie") || "", /Max-Age=0/i);
+
+    // Five tries per lock, after which even the right PIN has to wait
+    const second = (await lock("135790")).cookie;
+    for (let i = 0; i < 5; i++) {
+      assert.equal((await unlock("000000", second)).status, 403);
+    }
+    assert.equal((await unlock("135790", second)).status, 429);
+  });
+});
+
+test("scene images are compacted so stories fit storage and publishing", async () => {
+  const width = 1376;
+  const height = 768;
+  const noisy = await sharp(randomBytes(width * height * 3), {
+    raw: { width, height, channels: 3 },
+  })
+    .png()
+    .toBuffer();
+  assert.ok(noisy.length > 2_500_000);
+  const out = await toCompactSceneImage(noisy.toString("base64"));
+  assert.ok(out.startsWith("data:image/jpeg;base64,"));
+  assert.ok(out.length <= MAX_SCENE_IMAGE_CHARS);
+  await assert.rejects(toCompactSceneImage(Buffer.from("not an image").toString("base64")));
 });

@@ -1,10 +1,13 @@
-import type { WorldBlueprint } from "../../shared/worldSchema";
+import type { GuardrailAudit, WorldBlueprint } from "../../shared/worldSchema";
 
 export interface KeepsakeChapter {
   id: string;
   createdAt: string;
   prompt?: string;
   mediaToken?: string | null;
+  /** Proves heroSpriteDataUrl came from this studio; needed for KidZone. */
+  imageToken?: string | null;
+  guardrails?: GuardrailAudit;
   blueprint: WorldBlueprint;
   stageSnapshotDataUrl: string | null;
   heroSpriteDataUrl: string | null;

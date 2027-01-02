@@ -184,10 +184,12 @@ export interface WonderSparkPreset {
 /**
  * Immutable read-only presentation snapshot published by an adult presenter
  * for viewing on kidzone.worldofwonder.app (zero Gemini API access).
+ *
+ * Everything children see comes from a story or picture this server made:
+ * the title is taken from the story, and presenter prompts are never included.
  */
 export const PublishedChapterSchema = z.object({
   id: z.string().min(1).max(80),
-  prompt: z.string().max(600).optional(),
   blueprint: WorldBlueprintSchema,
   sceneImageDataUrl: z
     .string()
@@ -201,12 +203,18 @@ export const PublishedChapterSchema = z.object({
 
 export const PublishedPresentationSchema = z.object({
   id: z.string().min(4).max(40),
-  title: z.string().min(2).max(100),
+  title: z.string().min(1).max(100),
   ageGroup: ListenerAgeGroupSchema,
-  includePrompts: z.boolean(),
   createdAt: z.string().max(60),
   chapters: z.array(PublishedChapterSchema).min(1).max(12),
 });
 
+/** What is kept in storage. Version 2 marks pages whose pictures were verified. */
+export const StoredPresentationSchema = PublishedPresentationSchema.extend({
+  version: z.literal(2).optional(),
+  deleteCodeHash: z.string().max(64).optional(),
+});
+
 export type PublishedChapter = z.infer<typeof PublishedChapterSchema>;
 export type PublishedPresentation = z.infer<typeof PublishedPresentationSchema>;
+export type StoredPresentation = z.infer<typeof StoredPresentationSchema>;

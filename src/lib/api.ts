@@ -113,6 +113,7 @@ export async function fetchWorldSprite(
   signal?: AbortSignal,
 ): Promise<{
   dataUrl: string | null;
+  imageToken?: string | null;
   modelUsed: string | null;
   latencyMs: number | null;
   skippedReason?: string;
@@ -143,28 +144,79 @@ export async function transcribeAudio(
   return data;
 }
 
-export async function publishPresentation(payload: {
-  title: string;
+async function sendJson<T>(
+  method: "POST" | "DELETE",
+  url: string,
+  body: unknown,
+  failure: string,
+): Promise<T> {
+  const res = await fetch(url, {
+    method,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const data = await res.json().catch(() => null);
+  if (!res.ok || !data) throw new Error(data?.error || failure);
+  return data;
+}
+
+export function publishPresentation(payload: {
   ageGroup: ListenerAgeGroupId;
-  includePrompts: boolean;
   chapters: Array<{
-    id: string;
-    prompt?: string;
     blueprint: WorldBlueprint;
+    id: string;
     mediaToken: string;
     sceneImageDataUrl: string | null;
+    imageToken: string | null;
   }>;
-}): Promise<{ id: string; url: string }> {
-  const res = await fetch("/api/presentations", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload),
+}): Promise<{ id: string; url: string; deleteCode: string }> {
+  return sendJson(
+    "POST",
+    "/api/presentations",
+    payload,
+    "Could not publish that page just now. Please try again.",
+  );
+}
+
+export function removePresentation(id: string, deleteCode: string) {
+  return sendJson<{ removed: boolean }>(
+    "DELETE",
+    `/api/presentations/${encodeURIComponent(id)}`,
+    { deleteCode },
+    "Could not remove that page just now. Please try again.",
+  );
+}
+
+export interface DeviceLockStatus {
+  locked: boolean;
+  kidzoneUrl: string;
+}
+
+export async function fetchDeviceLock(): Promise<DeviceLockStatus> {
+  const res = await fetch("/api/device-lock", {
+    cache: "no-store",
+    signal: AbortSignal.timeout(5_000),
   });
-  const data = await res.json();
-  if (!res.ok) {
-    throw new Error(data?.error || `Publish failed (${res.status})`);
-  }
-  return data;
+  if (!res.ok) throw new Error(`Lock check failed (${res.status})`);
+  return res.json();
+}
+
+export function lockDevice(pin: string) {
+  return sendJson<DeviceLockStatus>(
+    "POST",
+    "/api/device-lock",
+    { pin },
+    "Could not lock this device just now. Please try again.",
+  );
+}
+
+export function unlockDevice(pin: string) {
+  return sendJson<{ locked: boolean }>(
+    "POST",
+    "/api/device-lock/unlock",
+    { pin },
+    "Could not unlock this device just now. Please try again.",
+  );
 }
 
 export async function fetchPresentation(

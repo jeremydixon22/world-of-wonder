@@ -1,15 +1,61 @@
-import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import path from "node:path";
 import {
-  PublishedPresentationSchema,
+  StoredPresentationSchema,
   type PublishedPresentation,
+  type StoredPresentation,
 } from "../shared/worldSchema.js";
 
 const ID_RE = /^[a-z0-9]{10,24}$/;
 
 export function makePresentationId(): string {
   return randomBytes(8).toString("hex").slice(0, 14);
+}
+
+export function makeDeleteCode(): string {
+  return randomBytes(18).toString("base64url");
+}
+
+export function hashDeleteCode(code: string): string {
+  return createHash("sha256").update(code).digest("hex");
+}
+
+export function deleteCodeMatches(
+  stored: StoredPresentation,
+  code: string,
+): boolean {
+  if (!stored.deleteCodeHash) return false;
+  const expected = Buffer.from(stored.deleteCodeHash);
+  const actual = Buffer.from(hashDeleteCode(code));
+  return expected.length === actual.length && timingSafeEqual(expected, actual);
+}
+
+/**
+ * The child-facing copy. Pages published before version 2 accepted any title,
+ * prompt and picture, so only their signed story text is trusted.
+ */
+export function toPublicPresentation(
+  stored: StoredPresentation,
+): PublishedPresentation {
+  const verified = stored.version === 2;
+  return {
+    id: stored.id,
+    title: stored.chapters[stored.chapters.length - 1].blueprint.title,
+    ageGroup: stored.ageGroup,
+    createdAt: stored.createdAt,
+    chapters: stored.chapters.map((ch) => ({
+      id: ch.id,
+      blueprint: ch.blueprint,
+      sceneImageDataUrl: verified ? ch.sceneImageDataUrl : null,
+    })),
+  };
 }
 
 async function getGcpMetadataToken(): Promise<string | null> {
@@ -36,9 +82,9 @@ function localDir(): string {
 }
 
 export async function savePresentation(
-  presentation: PublishedPresentation,
+  presentation: StoredPresentation,
 ): Promise<void> {
-  const validated = PublishedPresentationSchema.parse(presentation);
+  const validated = StoredPresentationSchema.parse(presentation);
   const body = JSON.stringify(validated);
   const bucket = process.env.PRESENTATIONS_BUCKET?.trim();
 
@@ -72,7 +118,7 @@ export async function savePresentation(
 
 export async function loadPresentation(
   id: string,
-): Promise<PublishedPresentation | null> {
+): Promise<StoredPresentation | null> {
   if (!ID_RE.test(id)) return null;
   const bucket = process.env.PRESENTATIONS_BUCKET?.trim();
 
@@ -91,13 +137,42 @@ export async function loadPresentation(
     if (!res.ok) {
       throw new Error(`GCS read failed (${res.status})`);
     }
-    const parsed = PublishedPresentationSchema.safeParse(await res.json());
+    const parsed = StoredPresentationSchema.safeParse(await res.json());
     return parsed.success ? parsed.data : null;
   }
 
   const filePath = path.join(localDir(), `${id}.json`);
   if (!existsSync(filePath)) return null;
   const raw = JSON.parse(readFileSync(filePath, "utf8"));
-  const parsed = PublishedPresentationSchema.safeParse(raw);
+  const parsed = StoredPresentationSchema.safeParse(raw);
   return parsed.success ? parsed.data : null;
+}
+
+export async function deletePresentation(id: string): Promise<void> {
+  if (!ID_RE.test(id)) return;
+  const bucket = process.env.PRESENTATIONS_BUCKET?.trim();
+
+  if (bucket) {
+    const token = await getGcpMetadataToken();
+    if (!token) {
+      throw new Error("Could not acquire Cloud Run storage credentials");
+    }
+    const objectName = encodeURIComponent(`presentations/${id}.json`);
+    const res = await fetch(
+      `https://storage.googleapis.com/storage/v1/b/${encodeURIComponent(
+        bucket,
+      )}/o/${objectName}`,
+      {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${token}` },
+        signal: AbortSignal.timeout(10_000),
+      },
+    );
+    if (!res.ok && res.status !== 404) {
+      throw new Error(`GCS delete failed (${res.status})`);
+    }
+    return;
+  }
+
+  rmSync(path.join(localDir(), `${id}.json`), { force: true });
 }

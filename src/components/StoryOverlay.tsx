@@ -1,4 +1,4 @@
-import { RotateCcw, Sparkles, Volume2, VolumeX } from "lucide-react";
+import { Loader2, RotateCcw, Sparkles, Volume2, VolumeX } from "lucide-react";
 import type { WorldBlueprint } from "../../shared/worldSchema";
 
 interface StoryOverlayProps {
@@ -6,6 +6,7 @@ interface StoryOverlayProps {
   busy: boolean;
   muted: boolean;
   speaking: boolean;
+  narrationLoading: boolean;
   projectionMode: boolean;
   onToggleMute: () => void;
   onReplayNarration: () => void;
@@ -17,6 +18,7 @@ export function StoryOverlay({
   busy,
   muted,
   speaking,
+  narrationLoading,
   projectionMode,
   onToggleMute,
   onReplayNarration,
@@ -37,9 +39,18 @@ export function StoryOverlay({
               type="button"
               className="icon-btn-warm"
               onClick={onReplayNarration}
-              title="Replay read-aloud narration"
+              disabled={narrationLoading}
+              title={
+                narrationLoading
+                  ? "Preparing narration…"
+                  : "Replay read-aloud narration"
+              }
             >
-              <RotateCcw size={15} />
+              {narrationLoading ? (
+                <Loader2 size={15} className="spin-icon" />
+              ) : (
+                <RotateCcw size={15} />
+              )}
             </button>
             <button
               type="button"
