@@ -15,6 +15,7 @@ import type {
   WorldBlueprint,
 } from "../shared/worldSchema";
 import { GrownUpDrawer } from "./components/GrownUpDrawer";
+import { LivingWowMark } from "./components/LivingWowMark";
 import { SparkBar } from "./components/SparkBar";
 import { StoryOverlay } from "./components/StoryOverlay";
 import {
@@ -490,12 +491,8 @@ export function App() {
 
       {!blueprint && phase === "idle" && !projectionMode && (
         <div className="hero-welcome">
-          <div className="welcome-emblem-wrap">
-            <img
-              src="/brand/wow-hero-lockup.jpg"
-              alt="World of Wonder"
-              className="welcome-emblem"
-            />
+          <div className="welcome-emblem-wrap is-living">
+            <LivingWowMark className="welcome-living-canvas" />
           </div>
           <div className="welcome-badge">
             <Sparkles size={14} /> Presenter Studio · Adults 18+ only ·

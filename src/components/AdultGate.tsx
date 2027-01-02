@@ -31,31 +31,54 @@ export function AdultGate({ children }: { children: ReactNode }) {
   return (
     <main className="adult-gate">
       <section className="adult-gate-card" aria-labelledby="adult-gate-title">
-        <img src="/brand/wow-emblem-512.png" alt="" width={72} height={72} />
-        <h1 id="adult-gate-title">World of Wonder</h1>
-        {declined ? (
-          <p role="status">
-            World of Wonder is only for adults aged 18 or over, so the studio
-            can&rsquo;t be opened.
+        <div className="adult-gate-art" aria-hidden="true">
+          <img
+            src="/brand/wow-hero-lockup.jpg"
+            alt=""
+            className="adult-gate-hero-img"
+          />
+          <div className="adult-gate-mist" />
+        </div>
+
+        <div className="adult-gate-clouds">
+          <h1 id="adult-gate-title" className="sr-only">
+            World of Wonder
+          </h1>
+
+          {declined ? (
+            <p className="adult-gate-declined" role="status">
+              World of Wonder is only for adults aged 18 or over, so the studio
+              can&rsquo;t be opened.
+            </p>
+          ) : (
+            <>
+              <p className="adult-gate-lead">{ADULTS_ONLY_LINE}</p>
+              <p className="adult-gate-copy">{OPERATOR_AGE_NOTICE}</p>
+              <div className="adult-gate-actions">
+                <button
+                  type="button"
+                  className="adult-gate-yes"
+                  onClick={confirm}
+                >
+                  I am 18 or over
+                </button>
+                <button
+                  type="button"
+                  className="adult-gate-no"
+                  onClick={() => setDeclined(true)}
+                >
+                  I am under 18
+                </button>
+              </div>
+            </>
+          )}
+
+          <p className="adult-gate-fineprint">
+            Why 18+? This studio is powered by Google&rsquo;s Gemini AI APIs,
+            whose Terms of Service prohibit direct use by individuals under 18
+            and are not intended for use by children.
           </p>
-        ) : (
-          <>
-            <p className="adult-gate-lead">{ADULTS_ONLY_LINE}</p>
-            <p>{OPERATOR_AGE_NOTICE}</p>
-            <div className="adult-gate-actions">
-              <button type="button" className="adult-gate-yes" onClick={confirm}>
-                I am 18 or over
-              </button>
-              <button
-                type="button"
-                className="adult-gate-no"
-                onClick={() => setDeclined(true)}
-              >
-                I am under 18
-              </button>
-            </div>
-          </>
-        )}
+        </div>
       </section>
     </main>
   );
