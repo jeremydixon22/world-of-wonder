@@ -8,28 +8,28 @@
 
 Built newly for **Build the future with the Gemini API (New Year Virtual Hackathon, Dec 31, 2026 – Jan 10, 2027)**.
 
-> **Adults only (18+):** World of Wonder is for use by adults aged 18 or over, and is not for use by anyone under 18. An adult must operate it at all times: people under 18 may watch what an adult presents, but must not use the studio themselves, even with supervision. The app asks for an 18+ confirmation before the studio opens. Anyone hosting or promoting it should keep this restriction and should not market it to minors.
+> **Adults only (18+):** World of Wonder Studio (`worldofwonder.app`) is for use by adults aged 18 or over, and is not for use by anyone under 18. An adult must operate it at all times: people under 18 may watch what an adult presents, or view a published read-only presentation on **`kidzone.worldofwonder.app`** (which has zero AI studio controls and zero Gemini API access), but must not use the studio themselves, even with supervision. The studio asks for an 18+ confirmation before opening because Google's Gemini API Terms of Service prohibit direct use by individuals under 18. Anyone hosting or promoting it should keep this restriction and should not market the studio to minors.
 
 ## Why World of Wonder?
 
-Preparing engaging, epistemically honest storytimes and classroom science demonstrations usually means choosing between static slides or generic chatboxes. **World of Wonder** gives adult presenters a real-time 3D visual & narrative studio that:
+Preparing engaging, epistemically honest storytimes and classroom science demonstrations usually means choosing between static slides or generic chatboxes. **World of Wonder** gives adult presenters a real-time progressive visual & narrative studio that:
 
-1. **Awakens as an expanding golden wireframe** (<300ms perceived latency) the moment a presenter enters a question, dictates a prompt, or captures a real-world specimen on camera.
-2. **Blooms into a luminous post-rain 3D storybook world** via custom Three.js GLSL shaders (3D Sky Dome with radiant golden sun & misty post-rain rainbow, analytical hill shading, flowing river channel, and biome foliage).
-3. **Separates observed reality from imaginative play** in every read-aloud beat, with full multi-chapter narrative continuity when evolving a world live (`Make it rain`, `Zoom inside`, `Shift to starlight`).
-4. **Runs a fail-closed real-time Guardrail Audit** using **Gemini Decision 2** (3 calibrated `noul` rubrics across narration, steering chips, art prompts, and offline activities)—clearly displaying **Verified**, **Checks Unavailable**, or **Flagged**. Output is refused if safety fails after a rewrite; an unchecked story is shown to the presenter as text only, with no art or automatic narration, and projecting it asks for confirmation.
-5. **Projects cleanly & exports offline packets:** One-click **Project Stage** hides all studio controls for classroom/living-room projection, while **Presenter Notes** collects STEAM seeds, a safe 5-minute offline hands-on activity, and a **Printable Storytime Packet (PDF)** with full-sky 3D snapshots and optional `Nano Banana 3` illustrations.
+1. **Awakens as an expanding golden wireframe (Stage 1)** (<300ms perceived latency) with a live **Weaving Progress Card** and retained prompt bar the moment a presenter enters a question, dictates a prompt, or captures a real-world specimen on camera.
+2. **Steps progressively into richer visuals (Stages 2 & 3):** Smoothly transforms from the illuminated wireframe into a custom Three.js GLSL **Interactive 3D Diorama** (3D Sky Dome with radiant sun & misty post-rain rainbow, analytical hill shading, flowing river, multi-cluster foliage, and animated focal sculptures) and—when using a Tier 1+ Gemini API project in **Photorealistic Living Scene** or **Luminous Storybook Art** mode—layers in a full-bleed 16:9 parallax `gemini-nano-banana-3` scene. Presenters can choose their **Age Group** (`Ages 3–5`, `Ages 6–8`, `Ages 9–12`, `Teens & Adults`), **Tone**, and **Visual Style**.
+3. **Separates observed reality from imaginative play** in every read-aloud beat, with full multi-chapter narrative continuity when evolving a world live (`Make it rain`, `Zoom inside`, `Shift to starlight`) and persistent local **Creation History** with per-item delete.
+4. **Runs a fail-closed real-time Guardrail Audit** using **Gemini Decision 2** (3 calibrated `noul` rubrics across narration, steering chips, art prompts, and offline activities)—clearly displaying **Verified**, **Checks Unavailable**, or **Flagged** and surfacing full model timings, audited fields, and pipeline diagnostics in a dedicated **System & Audit View** (kept separate from Presenter Notes). Output is refused if safety fails after a rewrite; an unchecked story is shown to the presenter as text only, with no art or automatic narration, and projecting it asks for confirmation.
+5. **Projects cleanly, exports PDFs, & publishes isolated KidZone links:** One-click **Project Stage** hides all studio controls for classroom/living-room projection. **Presenter Notes** collects STEAM seeds, a safe 5-minute offline hands-on activity, a **Printable Storytime Packet (PDF)** (with optional prompt inclusion), and **Create KidZone Presentation Link**—publishing an immutable, read-only snapshot to `kidzone.worldofwonder.app/p/<id>` so children can enjoy finished stories in a separate viewer with zero Gemini API access.
 
 ## Gemini API Runtime Pipeline
 
-All Gemini API calls run strictly server-side using `@google/genai` (`^3.12.0`); API keys are never exposed in client code.
+All Gemini API calls run strictly server-side using `@google/genai` (`^3.12.0`); API keys are never exposed in client code, and the read-only KidZone viewer never calls any Gemini endpoint.
 
 | Role | Gemini Model | Notes |
 | --- | --- | --- |
-| Multimodal World Blueprint & Storyteller | `gemini-helium` (fallback `gemini-3.5-flash-lite` starts after 4s, an error, or an incomplete reply; first valid story wins) | Structured JSON world geometry, palette, sky/weather, story beat with narrative continuity, steering chips, and Presenter STEAM guide |
-| Fail-Closed Safety & Epistemic Gate | `gemini-decision-2` (`v1beta` Decisions API, fallback `gemini-3.5-flash-lite`) | Single-pass calibrated `noul` probabilities auditing the story, steering chips, art prompt, and presenter notes; if the safety check does not pass, no art or narration is generated |
-| Transparent Storybook Centerpiece | `gemini-nano-banana-3` | Optional Tier 1 paid model streamed asynchronously; fails soft to procedural 3D sculpture on free tier |
-| Expressive Read-Aloud Narration | `gemini-3.8-flash-tts` (`v1beta`) | Studio `audio/wav` narration streamed asynchronously with browser speech fallback |
+| Multimodal World Blueprint & Storyteller | `gemini-helium` (fallback `gemini-3.5-flash-lite` starts after 4s, an error, or an incomplete reply; first valid story wins) | Structured JSON world geometry, palette, sky/weather, age-calibrated story beat with narrative continuity, steering chips, and Presenter STEAM guide |
+| Fail-Closed Safety & Epistemic Gate | `gemini-decision-2` (`v1beta` Decisions API, fallback `gemini-3.5-flash-lite`) | Single-pass calibrated `noul` probabilities auditing the story, steering chips, art prompt, and presenter notes; if the safety check does not pass, no art, narration, or KidZone link is allowed |
+| Full-Bleed Living Storybook Scene (Stage 3) | `gemini-nano-banana-3` | Optional Tier 1 paid model streamed asynchronously at 16:9 over the 3D stepping stone; fails soft to Stage 2 interactive 3D diorama on free tier |
+| Expressive Read-Aloud Narration | `gemini-3.8-flash-tts` (`v1beta`) | Clean studio `audio/wav` narration streamed asynchronously with browser speech fallback |
 | Presenter Voice Dictation | `gemini-transcribe-1` | Turns short presenter voice clips into story prompts |
 
 ## Local Development

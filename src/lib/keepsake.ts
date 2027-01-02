@@ -3,6 +3,8 @@ import type { WorldBlueprint } from "../../shared/worldSchema";
 export interface KeepsakeChapter {
   id: string;
   createdAt: string;
+  prompt?: string;
+  mediaToken?: string | null;
   blueprint: WorldBlueprint;
   stageSnapshotDataUrl: string | null;
   heroSpriteDataUrl: string | null;
@@ -20,30 +22,35 @@ function escapeHtml(text: string): string {
  * Opens a clean, print-ready Storytime & Activity Packet that parents,
  * educators, or librarians can print or Save as PDF directly from the browser.
  */
-export function openPrintableKeepsake(chapters: KeepsakeChapter[]): void {
+export function openPrintableKeepsake(
+  chapters: KeepsakeChapter[],
+  opts?: { includePrompts?: boolean },
+): void {
   if (chapters.length === 0) return;
+  const includePrompts = Boolean(opts?.includePrompts);
   const win = window.open("", "_blank", "width=920,height=760");
   if (!win) return;
 
   const pagesHtml = chapters
     .map((ch, idx) => {
       const bp = ch.blueprint;
-      const stageImg = ch.stageSnapshotDataUrl;
-      const spriteImg = ch.heroSpriteDataUrl;
-      const artHtml =
-        stageImg && spriteImg
-          ? `<div class="art-grid">
-               <img class="stage-img" src="${stageImg}" alt="${escapeHtml(bp.title)} 3D scene" />
-               <img class="sprite-img" src="${spriteImg}" alt="${escapeHtml(bp.subject)} illustration" />
-             </div>`
-          : stageImg || spriteImg
-            ? `<div class="art"><img src="${stageImg || spriteImg}" alt="${escapeHtml(bp.title)}" /></div>`
-            : "";
+      // Prefer full-bleed high-detail Nano Banana 3 scene when generated, otherwise 3D diorama snapshot
+      const primaryImg = ch.heroSpriteDataUrl || ch.stageSnapshotDataUrl;
+      const artHtml = primaryImg
+        ? `<div class="art"><img src="${primaryImg}" alt="${escapeHtml(bp.title)}" /></div>`
+        : "";
+      const promptHtml =
+        includePrompts && ch.prompt
+          ? `<p class="prompt-quote"><strong>Spark Question:</strong> &ldquo;${escapeHtml(
+              ch.prompt,
+            )}&rdquo;</p>`
+          : "";
 
       return `
         <section class="page">
           <div class="meta">Chapter ${idx + 1} · ${escapeHtml(bp.subject)}</div>
           <h2>${escapeHtml(bp.title)}</h2>
+          ${promptHtml}
           ${artHtml}
           <p class="narration">${escapeHtml(bp.storyBeat.narration)}</p>
           <p class="wonder"><strong>Pause &amp; Discussion Prompt:</strong> ${escapeHtml(
@@ -115,11 +122,9 @@ export function openPrintableKeepsake(chapters: KeepsakeChapter[]): void {
         page-break-after: always;
       }
       .meta { font-family: system-ui, sans-serif; font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; color: #8c6239; }
-      h2 { margin: 6px 0 14px; font-size: 24px; color: #3a2615; }
-      .art img { width: 100%; max-height: 320px; object-fit: cover; border-radius: 12px; border: 1px solid #e6d8c3; margin-bottom: 16px; }
-      .art-grid { display: grid; grid-template-columns: 2fr 1fr; gap: 12px; margin-bottom: 16px; }
-      .stage-img { width: 100%; height: 240px; object-fit: cover; border-radius: 12px; border: 1px solid #e6d8c3; }
-      .sprite-img { width: 100%; height: 240px; object-fit: contain; background: radial-gradient(circle, #f7efe2, #eadbc4); border-radius: 12px; border: 1px solid #e6d8c3; padding: 8px; box-sizing: border-box; }
+      h2 { margin: 6px 0 12px; font-size: 24px; color: #3a2615; }
+      .prompt-quote { font-family: system-ui, sans-serif; font-size: 13px; color: #6a4c2e; background: #f8f1e5; padding: 8px 12px; border-radius: 8px; margin: 0 0 14px; }
+      .art img { width: 100%; max-height: 360px; object-fit: cover; border-radius: 12px; border: 1px solid #e6d8c3; margin-bottom: 16px; }
       .narration { font-size: 18px; line-height: 1.65; margin: 0 0 12px; }
       .wonder { font-style: italic; color: #5c432b; margin: 0 0 16px; }
       .split { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 16px; }

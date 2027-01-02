@@ -1,18 +1,19 @@
+import { useState } from "react";
 import {
-  AlertTriangle,
   BookOpen,
-  CheckCircle2,
-  Cpu,
+  Check,
+  Copy,
+  ExternalLink,
   Printer,
-  ShieldCheck,
+  Share2,
   X,
-  XCircle,
 } from "lucide-react";
-import { OPERATOR_AGE_NOTICE } from "../../shared/principles";
-import type {
-  GuardrailAudit,
-  WorldBlueprint,
-} from "../../shared/worldSchema";
+import {
+  OPERATOR_AGE_NOTICE,
+  type ListenerAgeGroupId,
+} from "../../shared/principles";
+import type { WorldBlueprint } from "../../shared/worldSchema";
+import { publishPresentation } from "../lib/api";
 import type { KeepsakeChapter } from "../lib/keepsake";
 import { openPrintableKeepsake } from "../lib/keepsake";
 
@@ -20,40 +21,84 @@ interface GrownUpDrawerProps {
   open: boolean;
   onClose: () => void;
   blueprint: WorldBlueprint | null;
-  guardrails: GuardrailAudit | null;
-  modelsUsed: string[];
-  timingsMs: {
-    worldMs: number;
-    guardrailMs: number;
-    spriteMs: number | null;
-    ttsMs: number | null;
-    totalMs: number;
-  } | null;
+  ageGroup: ListenerAgeGroupId;
   chapters: KeepsakeChapter[];
+  includePrompts: boolean;
+  onIncludePromptsChange: (val: boolean) => void;
+  publishedUrl: string | null;
+  onPublishedUrl: (url: string) => void;
 }
 
 export function GrownUpDrawer({
   open,
   onClose,
   blueprint,
-  guardrails,
-  modelsUsed,
-  timingsMs,
+  ageGroup,
   chapters,
+  includePrompts,
+  onIncludePromptsChange,
+  publishedUrl,
+  onPublishedUrl,
 }: GrownUpDrawerProps) {
+  const [publishing, setPublishing] = useState(false);
+  const [publishError, setPublishError] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
+
   if (!open) return null;
+
+  const publishableChapters = chapters.filter((ch) => Boolean(ch.mediaToken));
+
+  const handlePublishKidZone = async () => {
+    if (publishableChapters.length === 0) return;
+    setPublishing(true);
+    setPublishError(null);
+    try {
+      const res = await publishPresentation({
+        title:
+          blueprint?.title ||
+          publishableChapters[0].blueprint.title ||
+          "World of Wonder Story",
+        ageGroup,
+        includePrompts,
+        chapters: publishableChapters.map((ch) => ({
+          id: ch.id,
+          prompt: ch.prompt,
+          blueprint: ch.blueprint,
+          mediaToken: ch.mediaToken!,
+          sceneImageDataUrl: ch.heroSpriteDataUrl || ch.stageSnapshotDataUrl,
+        })),
+      });
+      onPublishedUrl(res.url);
+    } catch (err) {
+      setPublishError(
+        err instanceof Error ? err.message : "Could not publish link right now.",
+      );
+    } finally {
+      setPublishing(false);
+    }
+  };
+
+  const handleCopy = async (url: string) => {
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 2000);
+    } catch {
+      // ignore clipboard restrictions
+    }
+  };
 
   return (
     <div className="drawer-backdrop" onClick={onClose}>
       <aside
         className="grownup-drawer"
         onClick={(e) => e.stopPropagation()}
-        aria-label="Presenter & Educator Studio"
+        aria-label="Presenter Notes"
       >
         <div className="drawer-header">
           <div>
             <span className="drawer-eyebrow">
-              18+ Presenter & Educator Companion
+              18+ Presenter &amp; Educator Guide
             </span>
             <h3>Presenter Notes</h3>
           </div>
@@ -73,10 +118,9 @@ export function GrownUpDrawer({
           <div className="drawer-empty">
             <BookOpen size={28} />
             <p>
-              Create a story world to view explicit STEAM teaching seeds, a
-              5-minute safe offline classroom/home activity, live fail-closed
-              Gemini Decision 2 audit checks, and your printable Storytime
-              Packet.
+              Create a story world to access STEAM teaching seeds, a 5-minute
+              safe offline activity, your printable Storytime Packet, and a
+              read-only KidZone share link.
             </p>
           </div>
         ) : (
@@ -111,86 +155,81 @@ export function GrownUpDrawer({
               </ol>
             </section>
 
-            {guardrails && (
-              <section className="drawer-section audit-box">
-                <div className="audit-header">
-                  {guardrails.status === "verified" ? (
-                    <ShieldCheck size={16} className="pass-icon" />
-                  ) : guardrails.status === "unverified" ? (
-                    <AlertTriangle size={16} className="warn-icon" />
-                  ) : (
-                    <XCircle size={16} className="fail-icon" />
-                  )}
-                  <h4>
-                    Guardrail Audit (
-                    {guardrails.status === "verified"
-                      ? "Verified"
-                      : guardrails.status === "unverified"
-                        ? "Checks Unavailable"
-                        : "Flagged"}
-                    )
-                  </h4>
-                  <span className="model-pill">
-                    {guardrails.model || "unavailable"}
-                  </span>
-                </div>
-                <ul className="audit-list">
-                  {guardrails.checks.map((chk) => (
-                    <li key={chk.id}>
-                      {chk.status === "passed" ? (
-                        <CheckCircle2 size={15} className="pass-icon" />
-                      ) : chk.status === "unverified" ? (
-                        <AlertTriangle size={15} className="warn-icon" />
-                      ) : (
-                        <XCircle size={15} className="fail-icon" />
-                      )}
-                      <span className="chk-label">{chk.label}</span>
-                      <span className="chk-meta">
-                        {chk.rawVerdict} · {chk.latencyMs}ms
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-                <p className="coverage-line">
-                  Audited fields: {guardrails.coveredFields.join(", ")}
-                </p>
-              </section>
-            )}
+            <section className="drawer-section">
+              <h4>Export &amp; Share Presentation</h4>
+              <label className="checkbox-row">
+                <input
+                  type="checkbox"
+                  checked={includePrompts}
+                  onChange={(e) => onIncludePromptsChange(e.target.checked)}
+                />
+                <span>
+                  Include original prompt text in PDF packet &amp; KidZone link
+                </span>
+              </label>
 
-            <section className="drawer-section telemetry-box">
-              <div className="audit-header">
-                <Cpu size={15} />
-                <h4>Runtime Gemini API Pipeline</h4>
-              </div>
-              <div className="tag-cloud">
-                {modelsUsed.map((m) => (
-                  <span key={m} className="model-pill">
-                    {m}
+              <div className="export-actions">
+                <button
+                  type="button"
+                  className="keepsake-btn"
+                  onClick={() =>
+                    openPrintableKeepsake(chapters, { includePrompts })
+                  }
+                  disabled={chapters.length === 0}
+                >
+                  <Printer size={16} />
+                  <span>
+                    Print / Save PDF ({chapters.length}{" "}
+                    {chapters.length === 1 ? "chapter" : "chapters"})
                   </span>
-                ))}
+                </button>
+
+                <button
+                  type="button"
+                  className="share-kidzone-btn"
+                  onClick={handlePublishKidZone}
+                  disabled={publishing || publishableChapters.length === 0}
+                  title="Creates a read-only viewer link on kidzone.worldofwonder.app with zero Gemini API access"
+                >
+                  <Share2 size={16} />
+                  <span>
+                    {publishing
+                      ? "Publishing to KidZone…"
+                      : "Create KidZone Presentation Link"}
+                  </span>
+                </button>
               </div>
-              {timingsMs && (
-                <p className="timings-line">
-                  World: {timingsMs.worldMs}ms · Decision Gate:{" "}
-                  {timingsMs.guardrailMs}ms
-                  {timingsMs.spriteMs ? ` · Sprite: ${timingsMs.spriteMs}ms` : ""}
-                  {timingsMs.ttsMs ? ` · TTS: ${timingsMs.ttsMs}ms` : ""}
-                </p>
+
+              {publishError && (
+                <p className="inline-err-small">{publishError}</p>
+              )}
+
+              {publishedUrl && (
+                <div className="published-link-box">
+                  <span className="published-label">
+                    Read-only KidZone link (no AI studio / no Gemini API):
+                  </span>
+                  <div className="published-link-row">
+                    <a
+                      href={publishedUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="published-url"
+                    >
+                      {publishedUrl} <ExternalLink size={12} />
+                    </a>
+                    <button
+                      type="button"
+                      className="copy-mini-btn"
+                      onClick={() => handleCopy(publishedUrl)}
+                    >
+                      {copied ? <Check size={13} /> : <Copy size={13} />}
+                      <span>{copied ? "Copied" : "Copy"}</span>
+                    </button>
+                  </div>
+                </div>
               )}
             </section>
-
-            <button
-              type="button"
-              className="keepsake-btn"
-              onClick={() => openPrintableKeepsake(chapters)}
-              disabled={chapters.length === 0}
-            >
-              <Printer size={16} />
-              <span>
-                Print Storytime Packet ({chapters.length}{" "}
-                {chapters.length === 1 ? "chapter" : "chapters"})
-              </span>
-            </button>
           </div>
         )}
       </aside>

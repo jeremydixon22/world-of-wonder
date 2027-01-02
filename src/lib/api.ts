@@ -1,5 +1,10 @@
 import type {
+  ListenerAgeGroupId,
+  VisualQualityModeId,
+} from "../../shared/principles";
+import type {
   GuardrailAudit,
+  PublishedPresentation,
   WonderSparkPreset,
   WorldBlueprint,
   WorldGenerateRequest,
@@ -104,16 +109,18 @@ export async function fetchWorldNarration(
 export async function fetchWorldSprite(
   blueprint: WorldBlueprint,
   mediaToken: string,
+  visualQuality: VisualQualityModeId,
   signal?: AbortSignal,
 ): Promise<{
   dataUrl: string | null;
   modelUsed: string | null;
   latencyMs: number | null;
+  skippedReason?: string;
 }> {
   const res = await fetch("/api/world/sprite", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ blueprint, mediaToken }),
+    body: JSON.stringify({ blueprint, mediaToken, visualQuality }),
     signal,
   });
   if (!res.ok) return { dataUrl: null, modelUsed: null, latencyMs: null };
@@ -132,6 +139,41 @@ export async function transcribeAudio(
   const data = await res.json();
   if (!res.ok) {
     throw new Error(data?.error || `Transcription failed (${res.status})`);
+  }
+  return data;
+}
+
+export async function publishPresentation(payload: {
+  title: string;
+  ageGroup: ListenerAgeGroupId;
+  includePrompts: boolean;
+  chapters: Array<{
+    id: string;
+    prompt?: string;
+    blueprint: WorldBlueprint;
+    mediaToken: string;
+    sceneImageDataUrl: string | null;
+  }>;
+}): Promise<{ id: string; url: string }> {
+  const res = await fetch("/api/presentations", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  const data = await res.json();
+  if (!res.ok) {
+    throw new Error(data?.error || `Publish failed (${res.status})`);
+  }
+  return data;
+}
+
+export async function fetchPresentation(
+  id: string,
+): Promise<PublishedPresentation> {
+  const res = await fetch(`/api/presentations/${encodeURIComponent(id)}`);
+  const data = await res.json();
+  if (!res.ok) {
+    throw new Error(data?.error || `Presentation not found (${res.status})`);
   }
   return data;
 }

@@ -2,22 +2,31 @@ import { useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
   BookOpen,
+  Clock,
+  Cpu,
+  Loader2,
   Maximize2,
   Minimize2,
   ShieldCheck,
   Sparkles,
   XCircle,
 } from "lucide-react";
-import type { AudiencePresetId } from "../shared/principles";
+import type {
+  AudiencePresetId,
+  ListenerAgeGroupId,
+  VisualQualityModeId,
+} from "../shared/principles";
 import type {
   GuardrailAudit,
   WonderSparkPreset,
   WorldBlueprint,
 } from "../shared/worldSchema";
 import { GrownUpDrawer } from "./components/GrownUpDrawer";
+import { HistoryDrawer } from "./components/HistoryDrawer";
 import { LivingWowMark } from "./components/LivingWowMark";
 import { SparkBar } from "./components/SparkBar";
 import { StoryOverlay } from "./components/StoryOverlay";
+import { SystemDrawer } from "./components/SystemDrawer";
 import {
   WonderStage,
   type StagePhase,
@@ -37,7 +46,21 @@ import {
   stopNarration,
   updateAmbientSoundscape,
 } from "./lib/audio";
+import {
+  clearCreationHistory,
+  deleteCreationHistoryItem,
+  loadCreationHistory,
+  upsertCreationHistory,
+  type CreationHistoryItem,
+} from "./lib/history";
 import type { KeepsakeChapter } from "./lib/keepsake";
+
+const PROGRESS_STAGES = [
+  "Prompt received — awakening golden wireframe…",
+  "Weaving story & 3D scene blueprint via Gemini…",
+  "Checking safety & epistemic honesty (Gemini Decision 2)…",
+  "Sculpting world geometry & preparing narration…",
+];
 
 export function App() {
   const stageRef = useRef<WonderStageHandle | null>(null);
@@ -46,20 +69,30 @@ export function App() {
   const mutedRef = useRef(false);
   const snapshotTimerRef = useRef<number | null>(null);
   const pendingSnapshotRef = useRef<(() => void) | null>(null);
+  const progressTimerRef = useRef<number | null>(null);
 
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [sparks, setSparks] = useState<WonderSparkPreset[]>([]);
   const [audiencePreset, setAudiencePreset] =
     useState<AudiencePresetId>("classroom_inquiry");
+  const [ageGroup, setAgeGroup] = useState<ListenerAgeGroupId>("ages_6_8");
+  const [visualQuality, setVisualQuality] =
+    useState<VisualQualityModeId>("photoreal_living");
   const [projectionMode, setProjectionMode] = useState(false);
 
   const [phase, setPhase] = useState<StagePhase>("idle");
   const [busy, setBusy] = useState(false);
+  const [progressStep, setProgressStep] = useState(0);
+  const [activePrompt, setActivePrompt] = useState<string | null>(null);
+  const [sessionId, setSessionId] = useState<string>(() => `sess_${Date.now()}`);
 
   const [blueprint, setBlueprint] = useState<WorldBlueprint | null>(null);
   const [interactionId, setInteractionId] = useState<string | null>(null);
   const [guardrails, setGuardrails] = useState<GuardrailAudit | null>(null);
   const [heroSpriteDataUrl, setHeroSpriteDataUrl] = useState<string | null>(
+    null,
+  );
+  const [sceneSkippedReason, setSceneSkippedReason] = useState<string | null>(
     null,
   );
   const [lastAudio, setLastAudio] = useState<{
@@ -76,7 +109,16 @@ export function App() {
   } | null>(null);
 
   const [chapters, setChapters] = useState<KeepsakeChapter[]>([]);
-  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [historyItems, setHistoryItems] = useState<CreationHistoryItem[]>(() =>
+    loadCreationHistory(),
+  );
+  const [includePrompts, setIncludePrompts] = useState(false);
+  const [publishedUrl, setPublishedUrl] = useState<string | null>(null);
+
+  const [presenterOpen, setPresenterOpen] = useState(false);
+  const [systemOpen, setSystemOpen] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
+
   const [muted, setMuted] = useState(false);
   const [speaking, setSpeaking] = useState(false);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
@@ -84,6 +126,26 @@ export function App() {
   useEffect(() => {
     mutedRef.current = muted;
   }, [muted]);
+
+  // Persist current active session automatically into Creation History whenever chapters update
+  useEffect(() => {
+    if (chapters.length === 0) return;
+    const first = chapters[0];
+    const latest = chapters[chapters.length - 1];
+    setHistoryItems((prev) =>
+      upsertCreationHistory(prev, {
+        id: sessionId,
+        title: latest.blueprint.title || first.blueprint.title,
+        initialPrompt:
+          first.prompt || activePrompt || latest.blueprint.subject,
+        ageGroup,
+        visualQuality,
+        updatedAt: new Date().toISOString(),
+        chapters,
+        publishedUrl,
+      }),
+    );
+  }, [chapters, publishedUrl, sessionId, ageGroup, visualQuality, activePrompt]);
 
   useEffect(() => {
     void fetchHealth()
@@ -104,18 +166,28 @@ export function App() {
       if (snapshotTimerRef.current !== null) {
         window.clearTimeout(snapshotTimerRef.current);
       }
+      if (progressTimerRef.current !== null) {
+        window.clearInterval(progressTimerRef.current);
+      }
       stopNarration();
     };
   }, []);
+
+  const stopProgressTicker = () => {
+    if (progressTimerRef.current !== null) {
+      window.clearInterval(progressTimerRef.current);
+      progressTimerRef.current = null;
+    }
+  };
 
   const cancelPendingAsync = () => {
     requestSeqRef.current += 1;
     activeAbortRef.current?.abort();
     activeAbortRef.current = new AbortController();
+    stopProgressTicker();
     if (snapshotTimerRef.current !== null) {
       window.clearTimeout(snapshotTimerRef.current);
       snapshotTimerRef.current = null;
-      // Steering away mid-bloom: keep the picture we have for that chapter
       pendingSnapshotRef.current?.();
     }
     return {
@@ -135,11 +207,20 @@ export function App() {
 
     setErrorBanner(null);
     setBusy(true);
+    setProgressStep(0);
+    setActivePrompt(opts.prompt);
     setPhase("wireframe");
     setHeroSpriteDataUrl(null);
+    setSceneSkippedReason(null);
+    setPublishedUrl(null);
     stopNarration();
     setSpeaking(false);
     playWireframeChime(mutedRef.current);
+
+    // Tick user-visible progress cues smoothly while Gemini runs
+    progressTimerRef.current = window.setInterval(() => {
+      setProgressStep((s) => Math.min(s + 1, PROGRESS_STAGES.length - 1));
+    }, 1600);
 
     try {
       const res = await generateWorld(
@@ -147,6 +228,8 @@ export function App() {
           prompt: opts.prompt,
           sparkKind: opts.sparkKind,
           audiencePreset,
+          ageGroup,
+          visualQuality,
           imageBase64: opts.imageBase64,
           imageMimeType: opts.imageMimeType,
           previousInteractionId: interactionId || undefined,
@@ -158,24 +241,26 @@ export function App() {
         signal,
       );
 
-      // Guard against stale responses if another spark started meanwhile
       if (seq !== requestSeqRef.current) return;
+      stopProgressTicker();
 
       const chapterId = res.interactionId || `ch_${Date.now()}`;
       setBlueprint(res.blueprint);
       setInteractionId(chapterId);
-      // Record the chapter now so art that arrives early, or a quick next
-      // spark, cannot lose it; the snapshot is filled in after the bloom.
+
       setChapters((prev) => [
         ...prev,
         {
           id: chapterId,
           createdAt: new Date().toISOString(),
+          prompt: opts.prompt,
+          mediaToken: res.mediaToken,
           blueprint: res.blueprint,
           stageSnapshotDataUrl: null,
           heroSpriteDataUrl: null,
         },
       ]);
+
       const saveSnapshot = () => {
         const snap = stageRef.current?.captureSnapshot() || null;
         if (!snap) return;
@@ -186,12 +271,12 @@ export function App() {
         );
       };
       pendingSnapshotRef.current = saveSnapshot;
+
       setGuardrails(res.guardrails);
       setLastAudio({ base64: null, mimeType: null });
       setModelsUsed(res.modelsUsed);
       setTimingsMs(res.timingsMs);
 
-      // Transition to blooming BEFORE updating blueprint bloom wave
       setPhase("blooming");
       updateAmbientSoundscape(
         res.blueprint.skyMood,
@@ -200,12 +285,8 @@ export function App() {
       );
 
       const spoken = `${res.blueprint.storyBeat.narration} ${res.blueprint.storyBeat.wonderQuestion}`;
-
-      // No token means the safety check did not pass: show the text for the
-      // presenter to review, but do not read it aloud or illustrate it.
       const mediaToken = res.mediaToken;
 
-      // Async TTS narration guarded by seq + mutedRef + AbortSignal
       if (mediaToken && !mutedRef.current) {
         void fetchWorldNarration(res.blueprint, mediaToken, signal)
           .then((tts) => {
@@ -221,7 +302,6 @@ export function App() {
               );
             }
             setLastAudio({ base64: tts.audioBase64, mimeType: tts.mimeType });
-            // Re-check live mute state right before playback!
             if (!mutedRef.current) {
               void playNarration(
                 tts.audioBase64,
@@ -232,47 +312,40 @@ export function App() {
               );
             }
           })
-          .catch(() => {
-            // Aborted or failed cleanly
-          });
+          .catch(() => {});
       }
 
-      // Async Nano Banana 3 transparent centerpiece guarded by seq + AbortSignal
-      if (mediaToken) void fetchWorldSprite(res.blueprint, mediaToken, signal)
-        .then((sp) => {
-          if (seq !== requestSeqRef.current) return;
-          if (sp.modelUsed) {
-            setModelsUsed((prev) =>
-              prev.includes(sp.modelUsed!) ? prev : [...prev, sp.modelUsed!],
-            );
-          }
-          if (sp.latencyMs) {
-            setTimingsMs((prev) =>
-              prev ? { ...prev, spriteMs: sp.latencyMs } : prev,
-            );
-          }
-          if (sp.dataUrl) {
-            setHeroSpriteDataUrl(sp.dataUrl);
-            // Persist generated centerpiece into the active keepsake chapter
-            setChapters((prev) =>
-              prev.map((ch) =>
-                ch.id === chapterId
-                  ? { ...ch, heroSpriteDataUrl: sp.dataUrl }
-                  : ch,
-              ),
-            );
-            // Re-capture full-sky WebGL snapshot after sprite fades in
-            window.setTimeout(() => {
-              if (seq !== requestSeqRef.current) return;
-              saveSnapshot();
-            }, 900);
-          }
-        })
-        .catch(() => {
-          // Aborted or failed cleanly
-        });
+      if (mediaToken) {
+        void fetchWorldSprite(res.blueprint, mediaToken, visualQuality, signal)
+          .then((sp) => {
+            if (seq !== requestSeqRef.current) return;
+            if (sp.skippedReason) {
+              setSceneSkippedReason(sp.skippedReason);
+            }
+            if (sp.modelUsed) {
+              setModelsUsed((prev) =>
+                prev.includes(sp.modelUsed!) ? prev : [...prev, sp.modelUsed!],
+              );
+            }
+            if (sp.latencyMs) {
+              setTimingsMs((prev) =>
+                prev ? { ...prev, spriteMs: sp.latencyMs } : prev,
+              );
+            }
+            if (sp.dataUrl) {
+              setHeroSpriteDataUrl(sp.dataUrl);
+              setChapters((prev) =>
+                prev.map((ch) =>
+                  ch.id === chapterId
+                    ? { ...ch, heroSpriteDataUrl: sp.dataUrl }
+                    : ch,
+                ),
+              );
+            }
+          })
+          .catch(() => {});
+      }
 
-      // Capture full-sky 3D snapshot once pigment bloom finishes sweeping
       snapshotTimerRef.current = window.setTimeout(() => {
         if (seq !== requestSeqRef.current) return;
         setPhase("alive");
@@ -281,10 +354,10 @@ export function App() {
       }, 2400);
     } catch (err) {
       if (seq !== requestSeqRef.current) return;
+      stopProgressTicker();
       if (err instanceof DOMException && err.name === "AbortError") return;
 
       setPhase(blueprint ? "alive" : "idle");
-      // The previous world stays on stage, so its art and its own audit stay too
       setHeroSpriteDataUrl(previousSprite);
       setErrorBanner(
         err instanceof Error
@@ -329,6 +402,7 @@ export function App() {
     );
   };
 
+  // Fix Note #13: clear active chapters & start a fresh session ID (past work is already saved in Creation History!)
   const handleNewWorld = () => {
     cancelPendingAsync();
     stopNarration();
@@ -337,17 +411,40 @@ export function App() {
     setBlueprint(null);
     setInteractionId(null);
     setHeroSpriteDataUrl(null);
+    setSceneSkippedReason(null);
     setGuardrails(null);
+    setChapters([]);
+    setActivePrompt(null);
+    setPublishedUrl(null);
+    setSessionId(`sess_${Date.now()}`);
     setPhase("idle");
     setErrorBanner(null);
     setProjectionMode(false);
   };
 
-  // Projection hides the audit badge, so confirm before putting an unverified
-  // world in front of a room.
+  const handleLoadHistoryItem = (item: CreationHistoryItem) => {
+    cancelPendingAsync();
+    stopNarration();
+    const latest = item.chapters[item.chapters.length - 1];
+    if (!latest) return;
+    setSessionId(item.id);
+    setAgeGroup(item.ageGroup);
+    setVisualQuality(item.visualQuality);
+    setChapters(item.chapters);
+    setBlueprint(latest.blueprint);
+    setInteractionId(latest.id);
+    setHeroSpriteDataUrl(latest.heroSpriteDataUrl);
+    setActivePrompt(latest.prompt || item.initialPrompt);
+    setPublishedUrl(item.publishedUrl || null);
+    setGuardrails(null);
+    setPhase("blooming");
+    window.setTimeout(() => setPhase("alive"), 1400);
+  };
+
   const handleProject = () => {
     if (
-      guardrails?.status !== "verified" &&
+      guardrails &&
+      guardrails.status !== "verified" &&
       !window.confirm(
         "This world has not passed every check. Have you read it through, and do you still want to project it?",
       )
@@ -359,9 +456,9 @@ export function App() {
 
   const phaseLabel =
     phase === "wireframe"
-      ? "Weaving magical wireframe..."
+      ? "Weaving magical wireframe…"
       : phase === "blooming"
-        ? "Painting luminous story world..."
+        ? "Painting luminous story world…"
         : phase === "alive"
           ? "World alive · Ready to steer"
           : "Presenter Studio · Adults 18+ only";
@@ -395,6 +492,7 @@ export function App() {
         ref={stageRef}
         blueprint={blueprint}
         phase={phase}
+        visualQuality={visualQuality}
         heroSpriteDataUrl={heroSpriteDataUrl}
         speaking={speaking}
       />
@@ -431,8 +529,8 @@ export function App() {
               <button
                 type="button"
                 className={guardrailBadge.className}
-                onClick={() => setDrawerOpen(true)}
-                title="Inspect live fail-closed Gemini Decision 2 audit"
+                onClick={() => setSystemOpen(true)}
+                title="Open System & Audit View (Gemini Decision 2 checks & pipeline timings)"
               >
                 {guardrailBadge.icon}
                 <span>{guardrailBadge.label}</span>
@@ -454,13 +552,35 @@ export function App() {
             <button
               type="button"
               className="hud-pill"
-              onClick={() => setDrawerOpen(true)}
+              onClick={() => setHistoryOpen(true)}
+              title="View or delete saved story creations"
+            >
+              <Clock size={14} />
+              <span>
+                History{historyItems.length > 0 ? ` (${historyItems.length})` : ""}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              className="hud-pill"
+              onClick={() => setPresenterOpen(true)}
             >
               <BookOpen size={15} />
               <span>
                 Presenter Notes
                 {chapters.length > 0 ? ` (${chapters.length})` : ""}
               </span>
+            </button>
+
+            <button
+              type="button"
+              className="hud-pill hud-pill-icon"
+              onClick={() => setSystemOpen(true)}
+              title="System & Audit Diagnostics"
+              aria-label="System & Audit Diagnostics"
+            >
+              <Cpu size={15} />
             </button>
           </div>
         </header>
@@ -489,21 +609,42 @@ export function App() {
         <div className="error-toast">{errorBanner}</div>
       )}
 
-      {!blueprint && phase === "idle" && !projectionMode && (
+      {/* Note #7: Clear live progress feedback while Gemini weaves the world */}
+      {busy && !projectionMode && (
+        <div className="weaving-progress-card" role="status" aria-live="polite">
+          <div className="weaving-header">
+            <Loader2 size={18} className="spin-icon" />
+            <strong>{PROGRESS_STAGES[progressStep]}</strong>
+          </div>
+          {activePrompt && (
+            <p className="weaving-prompt">&ldquo;{activePrompt}&rdquo;</p>
+          )}
+          <div className="weaving-steps-dots" aria-hidden="true">
+            {PROGRESS_STAGES.map((_, idx) => (
+              <span
+                key={idx}
+                className={idx <= progressStep ? "is-lit" : ""}
+              />
+            ))}
+          </div>
+        </div>
+      )}
+
+      {!blueprint && phase === "idle" && !busy && !projectionMode && (
         <div className="hero-welcome">
           <div className="welcome-emblem-wrap is-living">
             <LivingWowMark className="welcome-living-canvas" />
           </div>
           <div className="welcome-badge">
-            <Sparkles size={14} /> Presenter Studio · Adults 18+ only ·
-            Gemini Helium · Decision 2 · Flash TTS
+            <Sparkles size={14} /> Presenter Studio · Adults 18+ only · Gemini
+            Helium · Decision 2 · Flash TTS
           </div>
           <h2>Build a living story world in real time.</h2>
           <p>
             For adult parents, teachers, librarians, and presenters: turn any
             question, &ldquo;what-if,&rdquo; or real-world specimen into an
-            expanding wireframe that blooms into a projected 3D storybook scene
-            and printable STEAM packet.
+            expanding wireframe that blooms into a projected storybook scene,
+            printable STEAM packet, or KidZone share link.
           </p>
         </div>
       )}
@@ -527,21 +668,49 @@ export function App() {
         <SparkBar
           busy={busy}
           hasWorld={Boolean(blueprint)}
+          activePrompt={activePrompt}
+          onClearActivePrompt={() => setActivePrompt(null)}
           audiencePreset={audiencePreset}
           onAudiencePresetChange={setAudiencePreset}
+          ageGroup={ageGroup}
+          onAgeGroupChange={setAgeGroup}
+          visualQuality={visualQuality}
+          onVisualQualityChange={setVisualQuality}
           sparks={sparks}
           onSparkSubmit={handleSpark}
         />
       )}
 
       <GrownUpDrawer
-        open={drawerOpen}
-        onClose={() => setDrawerOpen(false)}
+        open={presenterOpen}
+        onClose={() => setPresenterOpen(false)}
         blueprint={blueprint}
+        ageGroup={ageGroup}
+        chapters={chapters}
+        includePrompts={includePrompts}
+        onIncludePromptsChange={setIncludePrompts}
+        publishedUrl={publishedUrl}
+        onPublishedUrl={setPublishedUrl}
+      />
+
+      <SystemDrawer
+        open={systemOpen}
+        onClose={() => setSystemOpen(false)}
         guardrails={guardrails}
         modelsUsed={modelsUsed}
         timingsMs={timingsMs}
-        chapters={chapters}
+        sceneSkippedReason={sceneSkippedReason}
+      />
+
+      <HistoryDrawer
+        open={historyOpen}
+        onClose={() => setHistoryOpen(false)}
+        items={historyItems}
+        onLoadItem={handleLoadHistoryItem}
+        onDeleteItem={(id) =>
+          setHistoryItems((prev) => deleteCreationHistoryItem(prev, id))
+        }
+        onClearAll={() => setHistoryItems(clearCreationHistory())}
       />
     </div>
   );

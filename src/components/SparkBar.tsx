@@ -4,13 +4,18 @@ import {
   Image as ImageIcon,
   Mic,
   MicOff,
+  Pencil,
   Send,
   Sparkles,
   X,
 } from "lucide-react";
 import {
   AUDIENCE_PRESETS,
+  LISTENER_AGE_GROUPS,
+  VISUAL_QUALITY_MODES,
   type AudiencePresetId,
+  type ListenerAgeGroupId,
+  type VisualQualityModeId,
 } from "../../shared/principles";
 import type { WonderSparkPreset } from "../../shared/worldSchema";
 import { transcribeAudio } from "../lib/api";
@@ -19,8 +24,14 @@ import { resizeImageFileToJpeg } from "../lib/imageResize";
 interface SparkBarProps {
   busy: boolean;
   hasWorld: boolean;
+  activePrompt: string | null;
+  onClearActivePrompt: () => void;
   audiencePreset: AudiencePresetId;
   onAudiencePresetChange: (preset: AudiencePresetId) => void;
+  ageGroup: ListenerAgeGroupId;
+  onAgeGroupChange: (age: ListenerAgeGroupId) => void;
+  visualQuality: VisualQualityModeId;
+  onVisualQualityChange: (mode: VisualQualityModeId) => void;
   sparks: WonderSparkPreset[];
   onSparkSubmit: (opts: {
     prompt: string;
@@ -33,8 +44,14 @@ interface SparkBarProps {
 export function SparkBar({
   busy,
   hasWorld,
+  activePrompt,
+  onClearActivePrompt,
   audiencePreset,
   onAudiencePresetChange,
+  ageGroup,
+  onAgeGroupChange,
+  visualQuality,
+  onVisualQualityChange,
   sparks,
   onSparkSubmit,
 }: SparkBarProps) {
@@ -54,6 +71,7 @@ export function SparkBar({
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const inputRef = useRef<HTMLInputElement | null>(null);
 
   const closeCamera = () => {
     streamRef.current?.getTracks().forEach((t) => t.stop());
@@ -128,7 +146,6 @@ export function SparkBar({
     }
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      // Safari records MP4 rather than WebM
       const preferred = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4"].find(
         (t) => MediaRecorder.isTypeSupported(t),
       );
@@ -214,6 +231,12 @@ export function SparkBar({
     setCapturedImage(null);
   };
 
+  const handleEditActivePrompt = () => {
+    if (!activePrompt) return;
+    setText(activePrompt);
+    inputRef.current?.focus();
+  };
+
   return (
     <div className="spark-dock">
       {cameraOpen && (
@@ -255,21 +278,84 @@ export function SparkBar({
         </div>
       )}
 
+      {activePrompt && (
+        <div className="active-prompt-bar">
+          <span className="active-prompt-tag">Prompt</span>
+          <span className="active-prompt-text" title={activePrompt}>
+            &ldquo;{activePrompt}&rdquo;
+          </span>
+          <button
+            type="button"
+            className="active-prompt-btn"
+            onClick={handleEditActivePrompt}
+            disabled={busy}
+            title="Copy back into input to revise"
+          >
+            <Pencil size={12} /> Revise
+          </button>
+          <button
+            type="button"
+            className="active-prompt-btn"
+            onClick={onClearActivePrompt}
+            disabled={busy}
+            aria-label="Dismiss active prompt banner"
+          >
+            <X size={12} />
+          </button>
+        </div>
+      )}
+
       {localError && <div className="inline-notice">{localError}</div>}
 
-      <div className="presenter-mode-bar">
-        <span className="presenter-mode-label">Read-Aloud Tone:</span>
-        {AUDIENCE_PRESETS.map((p) => (
-          <button
-            key={p.id}
-            type="button"
-            className={`mode-pill ${audiencePreset === p.id ? "is-active" : ""}`}
-            onClick={() => onAudiencePresetChange(p.id)}
+      <div className="presenter-selectors-row">
+        <label className="selector-chip">
+          <span>Age</span>
+          <select
+            value={ageGroup}
+            onChange={(e) => onAgeGroupChange(e.target.value as ListenerAgeGroupId)}
             disabled={busy}
           >
-            {p.label}
-          </button>
-        ))}
+            {LISTENER_AGE_GROUPS.map((a) => (
+              <option key={a.id} value={a.id}>
+                {a.label}
+              </option>
+            ))}
+          </select>
+        </label>
+
+        <label className="selector-chip">
+          <span>Tone</span>
+          <select
+            value={audiencePreset}
+            onChange={(e) =>
+              onAudiencePresetChange(e.target.value as AudiencePresetId)
+            }
+            disabled={busy}
+          >
+            {AUDIENCE_PRESETS.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.label}
+              </option>
+            ))}
+          </select>
+        </label>
+
+        <label className="selector-chip">
+          <span>Visuals</span>
+          <select
+            value={visualQuality}
+            onChange={(e) =>
+              onVisualQualityChange(e.target.value as VisualQualityModeId)
+            }
+            disabled={busy}
+          >
+            {VISUAL_QUALITY_MODES.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.label}
+              </option>
+            ))}
+          </select>
+        </label>
       </div>
 
       <form className="spark-input-row" onSubmit={handleSubmit}>
@@ -311,6 +397,7 @@ export function SparkBar({
         />
 
         <input
+          ref={inputRef}
           type="text"
           className="spark-text-input"
           value={text}
@@ -333,12 +420,12 @@ export function SparkBar({
           disabled={busy || transcribing || (!text.trim() && !capturedImage)}
         >
           <Sparkles size={16} />
-          <span>{hasWorld ? "Evolve" : "Create"}</span>
+          <span>{busy ? "Weaving…" : hasWorld ? "Evolve" : "Create"}</span>
           <Send size={14} />
         </button>
       </form>
 
-      {!hasWorld && sparks.length > 0 && (
+      {!hasWorld && !busy && sparks.length > 0 && (
         <div className="preset-sparks-row">
           <span className="preset-label">Presenter Sparks:</span>
           {sparks.map((s) => (

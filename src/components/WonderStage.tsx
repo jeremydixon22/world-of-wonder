@@ -1,5 +1,6 @@
 import { useEffect, useImperativeHandle, useRef, forwardRef } from "react";
 import * as THREE from "three";
+import type { VisualQualityModeId } from "../../shared/principles";
 import type { SkyMood, WorldBlueprint } from "../../shared/worldSchema";
 
 export type StagePhase = "idle" | "wireframe" | "blooming" | "alive";
@@ -11,6 +12,7 @@ export interface WonderStageHandle {
 interface WonderStageProps {
   blueprint: WorldBlueprint | null;
   phase: StagePhase;
+  visualQuality: VisualQualityModeId;
   heroSpriteDataUrl: string | null;
   speaking: boolean;
 }
@@ -439,11 +441,11 @@ function buildFocalSculpture(
       color: new THREE.Color(colorHex),
       emissive: new THREE.Color(accentHex),
       emissiveIntensity: emissiveBoost,
-      roughness: 0.46,
-      metalness: 0.08,
+      roughness: 0.42,
+      metalness: 0.1,
       transparent: true,
       opacity: 0,
-      flatShading: true,
+      flatShading: false,
     });
     const mesh = new THREE.Mesh(geom, solidMat);
     mesh.position.set(...pos);
@@ -496,9 +498,28 @@ function buildFocalSculpture(
       break;
     }
     case "constellation_orrery": {
-      makePair(new THREE.IcosahedronGeometry(0.56, 1), accentHex, [0, 1.55, 0], [0, 0, 0], 0.42);
-      makePair(new THREE.TorusGeometry(1.28, 0.05, 8, 36), wireHex, [0, 1.55, 0], [1.1, 0.3, 0], 0.25);
-      makePair(new THREE.TorusGeometry(1.78, 0.04, 8, 40), primaryHex, [0, 1.55, 0], [0.65, -0.5, 0.2], 0.2);
+      // Lifted well above the central terrain knoll so rotating/bobbing rings can NEVER clip ground!
+      makePair(new THREE.SphereGeometry(0.48, 24, 18), accentHex, [0, 2.55, 0], [0, 0, 0], 0.46);
+      makePair(new THREE.TorusGeometry(1.12, 0.045, 12, 48), wireHex, [0, 2.55, 0], [1.05, 0.3, 0], 0.3);
+      makePair(new THREE.TorusGeometry(1.52, 0.036, 12, 56), primaryHex, [0, 2.55, 0], [0.62, -0.45, 0.2], 0.22);
+      break;
+    }
+    case "silken_web": {
+      // Delicate concentric glistening dewdrop web raised cleanly above the meadow
+      makePair(new THREE.SphereGeometry(0.26, 20, 16), accentHex, [0, 2.05, 0], [0, 0, 0], 0.55);
+      for (const r of [0.62, 1.05, 1.48]) {
+        makePair(new THREE.TorusGeometry(r, 0.018, 8, 42), wireHex, [0, 2.05, 0], [0.22, 0, 0], 0.36);
+      }
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * Math.PI * 2;
+        makePair(
+          new THREE.SphereGeometry(0.11, 14, 12),
+          accentHex,
+          [Math.cos(a) * 1.05, 2.05 + Math.sin(a) * 1.02, Math.sin(a) * 0.22],
+          [0, 0, 0],
+          0.6,
+        );
+      }
       break;
     }
     case "spiral_shell": {
@@ -549,8 +570,12 @@ function buildFocalSculpture(
 }
 
 export const WonderStage = forwardRef<WonderStageHandle, WonderStageProps>(
-  function WonderStage({ blueprint, phase, heroSpriteDataUrl, speaking }, ref) {
+  function WonderStage(
+    { blueprint, phase, visualQuality, heroSpriteDataUrl, speaking },
+    ref,
+  ) {
     const mountRef = useRef<HTMLDivElement | null>(null);
+    const livingSceneRef = useRef<HTMLDivElement | null>(null);
     const renderContextRef = useRef<{
       renderer: THREE.WebGLRenderer;
       scene: THREE.Scene;
@@ -560,6 +585,7 @@ export const WonderStage = forwardRef<WonderStageHandle, WonderStageProps>(
     const stateRef = useRef({
       blueprint,
       phase,
+      visualQuality,
       speaking,
       bloomRadius: 0.0,
       targetBloomRadius: 0.0,
@@ -600,13 +626,14 @@ export const WonderStage = forwardRef<WonderStageHandle, WonderStageProps>(
       },
     }));
 
-    // Effect 1: Phase transitions (strictly authoritative for wireframe collapse vs bloom sweep!)
+    // Effect 1: Phase + Visual Quality mode transitions
     useEffect(() => {
       stateRef.current.phase = phase;
+      stateRef.current.visualQuality = visualQuality;
       stateRef.current.speaking = speaking;
 
-      if (phase === "wireframe") {
-        // Collapse cleanly back into expanding magical wireframe while weaving!
+      if (phase === "wireframe" || visualQuality === "wireframe_sketch") {
+        // Hold crisp illuminated golden wireframe when weaving or in Wireframe mode
         stateRef.current.targetBloomRadius = 0.0;
       } else if (phase === "blooming" || phase === "alive") {
         stateRef.current.targetBloomRadius = 20.0;
@@ -614,7 +641,7 @@ export const WonderStage = forwardRef<WonderStageHandle, WonderStageProps>(
         // Keep idle welcome clean, serene golden wireframe under the sunlit rainbow sky
         stateRef.current.targetBloomRadius = 0.0;
       }
-    }, [phase, speaking]);
+    }, [phase, visualQuality, speaking]);
 
     // Effect 2: Blueprint arrival — updates colors, sky dome, biome geometry, and kicks off pigment bloom
     useEffect(() => {
@@ -651,8 +678,11 @@ export const WonderStage = forwardRef<WonderStageHandle, WonderStageProps>(
         return;
       }
 
-      // Only launch the fresh outward bloom if we're not currently weaving wireframe
-      if (stateRef.current.phase !== "wireframe") {
+      // Only launch the fresh outward bloom if we're not weaving or in wireframe-only mode
+      if (
+        stateRef.current.phase !== "wireframe" &&
+        stateRef.current.visualQuality !== "wireframe_sketch"
+      ) {
         stateRef.current.bloomRadius = 0.0;
         stateRef.current.targetBloomRadius = 20.0;
       }
@@ -709,82 +739,97 @@ export const WonderStage = forwardRef<WonderStageHandle, WonderStageProps>(
       disposeObject3D(refs.foliageGroup);
       const count = Math.round(16 + blueprint.terrain.foliageDensity * 24);
 
+      // Smooth organic multi-tone foliage & stones (eliminating N64 faceted polygon look)
       const foliageMat = new THREE.MeshStandardMaterial({
         color: new THREE.Color(blueprint.palette.secondaryHex),
-        roughness: 0.82,
-        flatShading: true,
+        roughness: 0.72,
+        flatShading: false,
+      });
+      const crownHighlightMat = new THREE.MeshStandardMaterial({
+        color: new THREE.Color(blueprint.palette.secondaryHex).lerp(
+          new THREE.Color(blueprint.palette.accentHex),
+          0.28,
+        ),
+        roughness: 0.65,
+        flatShading: false,
       });
       const trunkMat = new THREE.MeshStandardMaterial({
-        color: new THREE.Color(blueprint.palette.primaryHex).multiplyScalar(0.62),
-        roughness: 0.9,
-        flatShading: true,
+        color: new THREE.Color(blueprint.palette.primaryHex).multiplyScalar(0.55),
+        roughness: 0.88,
+        flatShading: false,
       });
       const stoneMat = new THREE.MeshStandardMaterial({
-        color: new THREE.Color(blueprint.palette.primaryHex),
-        roughness: 0.85,
-        flatShading: true,
+        color: new THREE.Color(blueprint.palette.primaryHex).lerp(
+          new THREE.Color("#5c5a56"),
+          0.35,
+        ),
+        roughness: 0.82,
+        flatShading: false,
       });
       const accentMat = new THREE.MeshStandardMaterial({
         color: new THREE.Color(blueprint.palette.accentHex),
         emissive: new THREE.Color(blueprint.palette.accentHex),
-        emissiveIntensity: 0.28,
-        roughness: 0.45,
-        flatShading: true,
+        emissiveIntensity: 0.34,
+        roughness: 0.38,
+        flatShading: false,
       });
 
-      // Reuse shared geometries across props to keep draw/memory footprint lean
-      const rockGeom = new THREE.DodecahedronGeometry(0.36, 0);
-      const trunkGeom = new THREE.CylinderGeometry(0.06, 0.12, 0.7, 6);
-      const pineLowerGeom = new THREE.ConeGeometry(0.48, 0.95, 6);
-      const pineUpperGeom = new THREE.ConeGeometry(0.34, 0.8, 6);
-      const canopyGeom = new THREE.DodecahedronGeometry(0.48, 1);
-      const crystalGeom = new THREE.OctahedronGeometry(0.34, 0);
+      const rockGeom = new THREE.SphereGeometry(0.36, 16, 12);
+      const trunkGeom = new THREE.CylinderGeometry(0.055, 0.12, 0.78, 12);
+      const pineLowerGeom = new THREE.ConeGeometry(0.46, 0.92, 16);
+      const pineUpperGeom = new THREE.ConeGeometry(0.32, 0.78, 16);
+      const canopyMainGeom = new THREE.SphereGeometry(0.44, 18, 14);
+      const canopySideGeom = new THREE.SphereGeometry(0.31, 14, 12);
+      const crystalGeom = new THREE.OctahedronGeometry(0.32, 1);
 
       for (let i = 0; i < count; i++) {
         const angle = (i / count) * Math.PI * 2 + (i % 3) * 0.27;
         const radius = 3.9 + ((i * 1.73) % 6.6);
         let x = Math.cos(angle) * radius;
         let z = Math.sin(angle) * radius;
-        // Keep the foreground camera corridor clear so no tree or boulder clips near the lens
         if (z > 4.4 && Math.abs(x) < 4.8) {
           z = -Math.abs(z);
         }
         const holder = new THREE.Group();
         holder.position.set(x, 0.22, z);
         holder.userData.radius = Math.hypot(x, z);
-        const propScale = 0.82 + (i % 4) * 0.14;
+        const propScale = 0.84 + (i % 4) * 0.14;
         holder.userData.targetScale = propScale;
 
         if (i % 4 === 0) {
           const rock = new THREE.Mesh(rockGeom, stoneMat);
-          rock.scale.set(1.25, 0.68, 1.0);
+          rock.scale.set(1.28, 0.62, 1.05);
           holder.add(rock);
         } else if (
           blueprint.biome === "crystal_frost" ||
           blueprint.biome === "hearth_cavern"
         ) {
           const spire = new THREE.Mesh(crystalGeom, accentMat);
-          spire.position.y = 0.55;
-          spire.scale.set(0.8, 2.2, 0.8);
+          spire.position.y = 0.58;
+          spire.scale.set(0.76, 2.2, 0.76);
           holder.add(spire);
         } else if (
           blueprint.biome === "canopy_grove" ||
           blueprint.biome === "starlight_ridge"
         ) {
           const trunk = new THREE.Mesh(trunkGeom, trunkMat);
-          trunk.position.y = 0.35;
+          trunk.position.y = 0.36;
           const lower = new THREE.Mesh(pineLowerGeom, foliageMat);
-          lower.position.y = 0.92;
-          const upper = new THREE.Mesh(pineUpperGeom, foliageMat);
-          upper.position.y = 1.45;
+          lower.position.y = 0.94;
+          const upper = new THREE.Mesh(pineUpperGeom, crownHighlightMat);
+          upper.position.y = 1.48;
           holder.add(trunk, lower, upper);
         } else {
           const trunk = new THREE.Mesh(trunkGeom, trunkMat);
-          trunk.position.y = 0.35;
-          const crown = new THREE.Mesh(canopyGeom, foliageMat);
-          crown.position.y = 0.95;
-          crown.scale.set(1.15, 0.95, 1.15);
-          holder.add(trunk, crown);
+          trunk.position.y = 0.38;
+          const crownA = new THREE.Mesh(canopyMainGeom, foliageMat);
+          crownA.position.set(0, 0.96, 0);
+          crownA.scale.set(1.15, 0.92, 1.12);
+          const crownB = new THREE.Mesh(canopySideGeom, crownHighlightMat);
+          crownB.position.set(0.28, 1.12, 0.14);
+          const crownC = new THREE.Mesh(canopySideGeom, foliageMat);
+          crownC.position.set(-0.26, 0.92, -0.14);
+          holder.add(trunk, crownA, crownB, crownC);
         }
         holder.scale.setScalar(0.001);
         refs.foliageGroup.add(holder);
@@ -937,9 +982,9 @@ export const WonderStage = forwardRef<WonderStageHandle, WonderStageProps>(
       const skyWire = new THREE.Mesh(skyWireGeom, skyWireMat);
       scene.add(skyWire);
 
-      // Focal sculpture group
+      // Focal sculpture group raised cleanly above terrain knoll
       const sculptureRoot = new THREE.Group();
-      sculptureRoot.position.set(0, 0.2, 0);
+      sculptureRoot.position.set(0, 0.45, 0);
       scene.add(sculptureRoot);
 
       const initialBuilt = buildFocalSculpture(
@@ -1059,9 +1104,16 @@ export const WonderStage = forwardRef<WonderStageHandle, WonderStageProps>(
         terrainUniforms.uWireframePulse.value =
           st.phase === "wireframe" ? 1.25 : st.speaking ? 0.52 : 0.14;
 
-        // Rotate focal sculpture & transition wireframe <-> solid smoothly
+        // Rotate focal sculpture & transition wireframe <-> solid smoothly (always safely clear of terrain!)
         sculptureRoot.rotation.y = t * 0.24;
-        sculptureRoot.position.y = 0.25 + Math.sin(t * 1.4) * 0.1;
+        sculptureRoot.position.y = 0.45 + Math.sin(t * 1.3) * 0.08;
+
+        // Subtle 2.5D mouse parallax on Stage 3 full-bleed high-detail scene layer
+        if (livingSceneRef.current) {
+          const px = (-st.pointerX * 14).toFixed(1);
+          const py = (-st.pointerY * 9).toFixed(1);
+          livingSceneRef.current.style.transform = `scale(1.06) translate3d(${px}px, ${py}px, 0)`;
+        }
 
         const solidAlpha = THREE.MathUtils.clamp(
           (st.bloomRadius - 1.1) / 4.2,
@@ -1167,9 +1219,23 @@ export const WonderStage = forwardRef<WonderStageHandle, WonderStageProps>(
       };
     }, []);
 
+    const showFullBleedScene =
+      Boolean(heroSpriteDataUrl) &&
+      phase !== "wireframe" &&
+      visualQuality !== "wireframe_sketch" &&
+      visualQuality !== "stylized_diorama";
+
     return (
       <div className="wonder-stage">
         <div ref={mountRef} className="wonder-canvas-mount" />
+        {heroSpriteDataUrl && (
+          <div
+            ref={livingSceneRef}
+            className={`living-scene-backdrop ${showFullBleedScene ? "is-visible" : ""}`}
+            style={{ backgroundImage: `url(${heroSpriteDataUrl})` }}
+            aria-hidden="true"
+          />
+        )}
       </div>
     );
   },

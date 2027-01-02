@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { buildStorytellerSystemInstruction } from "../../shared/principles.js";
 import {
   buildAuditPayload,
   buildWorldUserInstructions,
@@ -317,4 +318,178 @@ test("world hedge: prefers a prompt primary, covers a slow or failed one, and ca
   assert.equal((await raceWithHedge(fail, backup, 5_000)).winner, "backup");
   assert.ok(Date.now() - started < 1_000);
   await assert.rejects(raceWithHedge(fail, fail, 5));
+});
+
+test("ageGroup, visualQuality, anti-fourth-wall rule, and widened offlineMaterials are preserved", () => {
+  const sys = buildStorytellerSystemInstruction(
+    "classroom_inquiry",
+    "ages_9_12",
+    "photoreal_living",
+  );
+  assert.ok(sys.includes("Ages 9–12"));
+  assert.ok(sys.includes("Photorealistic Living Scene"));
+  assert.ok(sys.includes('NEVER break the fourth wall by mentioning "wireframes"'));
+
+  const longMaterial =
+    "A piece of yarn and two dry branches gathered safely from outside for weaving";
+  const bp = normalizeBlueprint({
+    ...SAMPLE_BLUEPRINT,
+    presenterNotes: {
+      ...SAMPLE_BLUEPRINT.presenterNotes,
+      offlineMaterials: [longMaterial, "A pocket magnifying glass"],
+    },
+  });
+  assert.equal(bp.presenterNotes.offlineMaterials[0], longMaterial);
+});
+
+test("KidZone presentations: enforces signed chapters, strips prompts when disabled, and validates image data URLs", async () => {
+  const fs = await import("node:fs");
+  const path = await import("node:path");
+  const prevGemini = process.env.GEMINI_API_KEY;
+  const prevWow = process.env.WOW_API_KEY;
+  const prevBucket = process.env.PRESENTATIONS_BUCKET;
+  process.env.GEMINI_API_KEY = "presentation-test-secret";
+  delete process.env.WOW_API_KEY;
+  delete process.env.PRESENTATIONS_BUCKET;
+
+  const createdIds: string[] = [];
+  try {
+    const app = createApp();
+    const validToken = signBlueprint(SAMPLE_BLUEPRINT, "presentation-test-secret");
+
+    // 1. Forged mediaToken must be rejected (403)
+    const forged = await app.request("http://localhost/api/presentations", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        title: "Spider World",
+        ageGroup: "ages_6_8",
+        includePrompts: false,
+        chapters: [
+          {
+            id: "ch1",
+            prompt: "Secret adult prompt",
+            blueprint: SAMPLE_BLUEPRINT,
+            sceneImageDataUrl: null,
+            mediaToken: "forged-token-value",
+          },
+        ],
+      }),
+    });
+    assert.equal(forged.status, 403);
+
+    // 2. Non-image data URL must be rejected (400)
+    const badImg = await app.request("http://localhost/api/presentations", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        title: "Spider World",
+        ageGroup: "ages_6_8",
+        includePrompts: false,
+        chapters: [
+          {
+            id: "ch1",
+            blueprint: SAMPLE_BLUEPRINT,
+            sceneImageDataUrl: "data:text/html;base64,PHNjcmlwdD4=",
+            mediaToken: validToken,
+          },
+        ],
+      }),
+    });
+    assert.equal(badImg.status, 400);
+
+    // 3. Valid signed chapter with includePrompts=false strips prompt on read
+    const okHidden = await app.request("http://localhost/api/presentations", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        title: "Pinecone Hall",
+        ageGroup: "ages_6_8",
+        includePrompts: false,
+        chapters: [
+          {
+            id: "ch1",
+            prompt: "Adult-only spark prompt",
+            blueprint: SAMPLE_BLUEPRINT,
+            sceneImageDataUrl: null,
+            mediaToken: validToken,
+          },
+        ],
+      }),
+    });
+    assert.equal(okHidden.status, 200);
+    const hiddenBody = (await okHidden.json()) as { id: string; url: string };
+    createdIds.push(hiddenBody.id);
+    assert.ok(hiddenBody.url.endsWith(`/p/${hiddenBody.id}`));
+
+    const fetchedHidden = await app.request(
+      `http://localhost/api/presentations/${hiddenBody.id}`,
+    );
+    assert.equal(fetchedHidden.status, 200);
+    const hiddenPres = (await fetchedHidden.json()) as {
+      includePrompts: boolean;
+      chapters: Array<{ prompt?: string }>;
+    };
+    assert.equal(hiddenPres.includePrompts, false);
+    assert.equal(hiddenPres.chapters[0]?.prompt, undefined);
+
+    // 4. Valid signed chapter with includePrompts=true preserves prompt on read
+    const okShown = await app.request("http://localhost/api/presentations", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        title: "Pinecone Hall Shown",
+        ageGroup: "ages_9_12",
+        includePrompts: true,
+        chapters: [
+          {
+            id: "ch1",
+            prompt: "Why do pinecones close in the rain?",
+            blueprint: SAMPLE_BLUEPRINT,
+            sceneImageDataUrl: "data:image/png;base64,iVBORw0KGgo=",
+            mediaToken: validToken,
+          },
+        ],
+      }),
+    });
+    assert.equal(okShown.status, 200);
+    const shownBody = (await okShown.json()) as { id: string; url: string };
+    createdIds.push(shownBody.id);
+
+    const fetchedShown = await app.request(
+      `http://localhost/api/presentations/${shownBody.id}`,
+    );
+    assert.equal(fetchedShown.status, 200);
+    const shownPres = (await fetchedShown.json()) as {
+      includePrompts: boolean;
+      chapters: Array<{ prompt?: string; sceneImageDataUrl: string | null }>;
+    };
+    assert.equal(shownPres.includePrompts, true);
+    assert.equal(shownPres.chapters[0]?.prompt, "Why do pinecones close in the rain?");
+    assert.equal(
+      shownPres.chapters[0]?.sceneImageDataUrl,
+      "data:image/png;base64,iVBORw0KGgo=",
+    );
+
+    // 5. Unknown or path-traversal IDs return 404
+    const missing = await app.request(
+      "http://localhost/api/presentations/doesnotexist999",
+    );
+    assert.equal(missing.status, 404);
+    const traversal = await app.request(
+      "http://localhost/api/presentations/..%2Fpackage.json",
+    );
+    assert.equal(traversal.status, 404);
+  } finally {
+    for (const id of createdIds) {
+      const f = path.resolve(process.cwd(), ".local-presentations", `${id}.json`);
+      if (fs.existsSync(f)) fs.unlinkSync(f);
+    }
+    if (prevGemini === undefined) delete process.env.GEMINI_API_KEY;
+    else process.env.GEMINI_API_KEY = prevGemini;
+    if (prevWow === undefined) delete process.env.WOW_API_KEY;
+    else process.env.WOW_API_KEY = prevWow;
+    if (prevBucket === undefined) delete process.env.PRESENTATIONS_BUCKET;
+    else process.env.PRESENTATIONS_BUCKET = prevBucket;
+  }
 });

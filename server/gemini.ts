@@ -2,7 +2,10 @@ import { GoogleGenAI } from "@google/genai";
 import {
   buildStorytellerSystemInstruction,
   DECISION_RUBRICS,
+  VISUAL_QUALITY_MODES,
   type AudiencePresetId,
+  type ListenerAgeGroupId,
+  type VisualQualityModeId,
 } from "../shared/principles.js";
 import { signBlueprint, verifyBlueprint } from "./security.js";
 import {
@@ -141,6 +144,7 @@ const WORLD_BLUEPRINT_JSON_SCHEMA = {
             "ancient_tree",
             "constellation_orrery",
             "layered_canyon",
+            "silken_web",
           ],
         },
         label: { type: "string" },
@@ -420,6 +424,7 @@ export function normalizeBlueprint(raw: unknown): WorldBlueprint {
         "ancient_tree",
         "constellation_orrery",
         "layered_canyon",
+        "silken_web",
       ].includes(obj.focalSculpture?.kind)
         ? obj.focalSculpture.kind
         : "botanical_bloom",
@@ -437,39 +442,28 @@ export function normalizeBlueprint(raw: unknown): WorldBlueprint {
       ),
     },
     storyBeat: {
-      narration: String(
-        obj.storyBeat?.narration ||
-          "Golden threads stretch across the quiet meadow, tracing out a living world around this discovery.",
-      ).slice(0, 650),
-      observedSummary: String(
-        obj.storyBeat?.observedSummary || "A curious prompt shared in the studio.",
-      ).slice(0, 220),
-      imaginedTwist: String(
-        obj.storyBeat?.imaginedTwist ||
-          "A luminous storybook landscape growing around the idea.",
-      ).slice(0, 220),
-      wonderQuestion: String(
-        obj.storyBeat?.wonderQuestion ||
-          "What detail should we zoom in on or transform next?",
-      ).slice(0, 180),
+      narration: String(obj.storyBeat.narration).trim().slice(0, 650),
+      observedSummary: String(obj.storyBeat.observedSummary).trim().slice(0, 260),
+      imaginedTwist: String(obj.storyBeat.imaginedTwist).trim().slice(0, 260),
+      wonderQuestion: String(obj.storyBeat.wonderQuestion).trim().slice(0, 200),
     },
     mutationChips:
       Array.isArray(obj.mutationChips) && obj.mutationChips.length >= 3
         ? obj.mutationChips.slice(0, 4).map((s: unknown) => String(s).slice(0, 48))
-        : ["Make it gently rain", "Zoom in closer", "See it under starlight"],
+        : ["Bring warm morning light", "Zoom in closer", "See it under starlight"],
     artPrompt: String(
       obj.artPrompt ||
-        "Luminous post-rain airbrushed magical realism centerpiece object glowing softly in warm ochre and moss light, isolated on pure transparent alpha background, zero text.",
-    ).slice(0, 450),
+        "Full-bleed 16:9 luminous post-rain atmospheric scene showing the wonder subject in rich natural detail, surreal yet approaching photographic reality, zero text.",
+    ).slice(0, 520),
     presenterNotes: {
       steamConcepts:
         Array.isArray(notes.steamConcepts) && notes.steamConcepts.length >= 2
-          ? notes.steamConcepts.slice(0, 5).map((s: unknown) => String(s).slice(0, 80))
+          ? notes.steamConcepts.slice(0, 5).map((s: unknown) => String(s).slice(0, 90))
           : ["Natural patterns", "Observation and prediction"],
       epistemicNote: String(
         notes.epistemicNote ||
           "Separates observable details from the imaginative story hypothesis.",
-      ).slice(0, 300),
+      ).slice(0, 360),
       offlineActivityTitle: String(
         notes.offlineActivityTitle || "Tabletop Wonder Sketch",
       ).slice(0, 90),
@@ -478,13 +472,13 @@ export function normalizeBlueprint(raw: unknown): WorldBlueprint {
         notes.offlineMaterials.length >= 2
           ? notes.offlineMaterials
               .slice(0, 6)
-              .map((s: unknown) => String(s).slice(0, 50))
+              .map((s: unknown) => String(s).slice(0, 110))
           : ["Paper", "Colored pencils"],
       offlineSteps:
         Array.isArray(notes.offlineSteps) && notes.offlineSteps.length >= 2
           ? notes.offlineSteps
               .slice(0, 4)
-              .map((s: unknown) => String(s).slice(0, 180))
+              .map((s: unknown) => String(s).slice(0, 220))
           : [
               "Examine a natural object nearby and list two observable details.",
               "Sketch what you predict happens when light or weather shifts.",
@@ -750,7 +744,14 @@ async function generateBlueprint(
   const started = Date.now();
   const audiencePreset: AudiencePresetId =
     req.audiencePreset || "classroom_inquiry";
-  const systemInstruction = buildStorytellerSystemInstruction(audiencePreset);
+  const ageGroup: ListenerAgeGroupId = req.ageGroup || "ages_6_8";
+  const visualQuality: VisualQualityModeId =
+    req.visualQuality || "photoreal_living";
+  const systemInstruction = buildStorytellerSystemInstruction(
+    audiencePreset,
+    ageGroup,
+    visualQuality,
+  );
   const userInstructions = buildWorldUserInstructions(req, extraSafetyReminder);
 
   const contents: any[] = [];
@@ -849,20 +850,39 @@ function createLiveDecisionAdapters(ai: GoogleGenAI): DecisionGateAdapters {
 async function generateHeroSprite(
   ai: GoogleGenAI,
   blueprint: WorldBlueprint,
+  visualQuality: VisualQualityModeId = "photoreal_living",
 ): Promise<{
   dataUrl: string | null;
   modelUsed: string | null;
   latencyMs: number | null;
+  skippedReason?: string;
 }> {
+  const modeMeta =
+    VISUAL_QUALITY_MODES.find((v) => v.id === visualQuality) ||
+    VISUAL_QUALITY_MODES[0];
+  if (!modeMeta.wantsImage) {
+    return {
+      dataUrl: null,
+      modelUsed: null,
+      latencyMs: null,
+      skippedReason: "diorama_mode",
+    };
+  }
   if (process.env.ENABLE_NANO_BANANA === "false") {
-    return { dataUrl: null, modelUsed: null, latencyMs: null };
+    return {
+      dataUrl: null,
+      modelUsed: null,
+      latencyMs: null,
+      skippedReason: "disabled",
+    };
   }
   const started = Date.now();
   try {
     const prompt = [
       blueprint.artPrompt,
-      `Color harmony: ${blueprint.palette.primaryHex}, ${blueprint.palette.secondaryHex}, ${blueprint.palette.accentHex}.`,
-      "Style: vibrant ethereal luminous airbrushed magical realism, misty post-rain golden rim light, surreal yet approaching photographic reality, clean alpha transparency with no background rectangle, no border, zero clipart, and zero text or letters.",
+      `Color palette harmony: ${blueprint.palette.primaryHex}, ${blueprint.palette.secondaryHex}, ${blueprint.palette.accentHex}.`,
+      modeMeta.artDirective,
+      "Composition: wide 16:9 full-bleed cinematic vista with rich atmospheric foreground and background depth, zero text, zero letters, zero watermarks, zero borders.",
     ].join(" ");
 
     const res = await withBackoff(
@@ -872,6 +892,7 @@ async function generateHeroSprite(
           contents: prompt,
           config: {
             responseModalities: ["IMAGE"],
+            imageConfig: { aspectRatio: "16:9" } as any,
             abortSignal: AbortSignal.timeout(45_000),
           },
         }),
@@ -890,13 +911,26 @@ async function generateHeroSprite(
         };
       }
     }
-    return { dataUrl: null, modelUsed: null, latencyMs: Date.now() - started };
+    return {
+      dataUrl: null,
+      modelUsed: null,
+      latencyMs: Date.now() - started,
+      skippedReason: "empty_response",
+    };
   } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    const isFreeTierQuota =
+      msg.includes("limit: 0") || msg.includes("FreeTier");
     console.warn(
-      "[world-of-wonder] Nano Banana 3 skipped (free tier or unavailable):",
-      err instanceof Error ? err.message : err,
+      "[world-of-wonder] Nano Banana 3 skipped:",
+      msg.slice(0, 200),
     );
-    return { dataUrl: null, modelUsed: null, latencyMs: Date.now() - started };
+    return {
+      dataUrl: null,
+      modelUsed: null,
+      latencyMs: Date.now() - started,
+      skippedReason: isFreeTierQuota ? "tier1_required" : "unavailable",
+    };
   }
 }
 
@@ -917,6 +951,7 @@ async function generateNarrationAudio(
     };
   }
   const started = Date.now();
+  // Send ONLY the exact spoken story text — never a style prefix, or TTS reads the prefix aloud!
   const spokenText = `${blueprint.storyBeat.narration} ${blueprint.storyBeat.wonderQuestion}`;
   try {
     const ttsAi = createClient("v1beta");
@@ -924,7 +959,7 @@ async function generateNarrationAudio(
       () =>
         ttsAi.models.generateContent({
           model: MODELS.tts,
-          contents: `Read aloud warmly, gently, and with quiet wonder like a fireside storybook narrator:\n\n${spokenText}`,
+          contents: spokenText,
           config: {
             responseModalities: ["AUDIO"],
             abortSignal: AbortSignal.timeout(30_000),
@@ -980,9 +1015,12 @@ export function isApprovedBlueprint(
   return verifyBlueprint(blueprint, token, getApiKey());
 }
 
-export async function generateSpriteForBlueprint(blueprint: WorldBlueprint) {
+export async function generateSpriteForBlueprint(
+  blueprint: WorldBlueprint,
+  visualQuality: VisualQualityModeId = "photoreal_living",
+) {
   const ai = createClient();
-  return generateHeroSprite(ai, blueprint);
+  return generateHeroSprite(ai, blueprint, visualQuality);
 }
 
 export async function generateNarrationForBlueprint(blueprint: WorldBlueprint) {

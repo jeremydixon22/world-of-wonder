@@ -6,6 +6,20 @@ export const AudiencePresetSchema = z.enum([
   "all_ages_wonder",
 ]);
 
+export const ListenerAgeGroupSchema = z.enum([
+  "ages_3_5",
+  "ages_6_8",
+  "ages_9_12",
+  "teens_adults",
+]);
+
+export const VisualQualityModeSchema = z.enum([
+  "photoreal_living",
+  "painterly_storybook",
+  "stylized_diorama",
+  "wireframe_sketch",
+]);
+
 export const BiomeIdSchema = z.enum([
   "meadow",
   "river_valley",
@@ -41,6 +55,7 @@ export const SculptureKindSchema = z.enum([
   "ancient_tree",
   "constellation_orrery",
   "layered_canyon",
+  "silken_web",
 ]);
 
 export const SparkKindSchema = z.enum([
@@ -81,18 +96,18 @@ export const WorldBlueprintSchema = z.object({
   }),
   storyBeat: z.object({
     narration: z.string().min(20).max(650),
-    observedSummary: z.string().min(4).max(220),
-    imaginedTwist: z.string().min(4).max(220),
-    wonderQuestion: z.string().min(8).max(180),
+    observedSummary: z.string().min(4).max(260),
+    imaginedTwist: z.string().min(4).max(260),
+    wonderQuestion: z.string().min(8).max(200),
   }),
   mutationChips: z.array(z.string().min(3).max(48)).min(3).max(4),
-  artPrompt: z.string().min(10).max(450),
+  artPrompt: z.string().min(10).max(520),
   presenterNotes: z.object({
-    steamConcepts: z.array(z.string().min(2).max(80)).min(2).max(5),
-    epistemicNote: z.string().min(10).max(300),
+    steamConcepts: z.array(z.string().min(2).max(90)).min(2).max(5),
+    epistemicNote: z.string().min(10).max(360),
     offlineActivityTitle: z.string().min(4).max(90),
-    offlineMaterials: z.array(z.string().min(2).max(50)).min(2).max(6),
-    offlineSteps: z.array(z.string().min(6).max(180)).min(2).max(4),
+    offlineMaterials: z.array(z.string().min(2).max(110)).min(2).max(6),
+    offlineSteps: z.array(z.string().min(6).max(220)).min(2).max(4),
   }),
 });
 
@@ -128,6 +143,8 @@ export interface WorldGenerateRequest {
   prompt: string;
   sparkKind?: z.infer<typeof SparkKindSchema>;
   audiencePreset?: z.infer<typeof AudiencePresetSchema>;
+  ageGroup?: z.infer<typeof ListenerAgeGroupSchema>;
+  visualQuality?: z.infer<typeof VisualQualityModeSchema>;
   imageBase64?: string;
   imageMimeType?: string;
   previousInteractionId?: string;
@@ -163,3 +180,33 @@ export interface WonderSparkPreset {
   prompt: string;
   sampleImageCaption?: string;
 }
+
+/**
+ * Immutable read-only presentation snapshot published by an adult presenter
+ * for viewing on kidzone.worldofwonder.app (zero Gemini API access).
+ */
+export const PublishedChapterSchema = z.object({
+  id: z.string().min(1).max(80),
+  prompt: z.string().max(600).optional(),
+  blueprint: WorldBlueprintSchema,
+  sceneImageDataUrl: z
+    .string()
+    .max(2_400_000)
+    .regex(
+      /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/,
+      "Must be a base64 image data URL",
+    )
+    .nullable(),
+});
+
+export const PublishedPresentationSchema = z.object({
+  id: z.string().min(4).max(40),
+  title: z.string().min(2).max(100),
+  ageGroup: ListenerAgeGroupSchema,
+  includePrompts: z.boolean(),
+  createdAt: z.string().max(60),
+  chapters: z.array(PublishedChapterSchema).min(1).max(12),
+});
+
+export type PublishedChapter = z.infer<typeof PublishedChapterSchema>;
+export type PublishedPresentation = z.infer<typeof PublishedPresentationSchema>;

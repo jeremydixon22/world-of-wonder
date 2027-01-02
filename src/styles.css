@@ -1073,3 +1073,559 @@ body,
   line-height: 1.5;
   color: rgba(232, 224, 214, 0.72);
 }
+
+/* Stage 3 Full-Bleed Living Scene (2.5D parallax behind foreground UI) */
+.living-scene-backdrop {
+  position: absolute;
+  inset: -24px;
+  z-index: 2;
+  background-size: cover;
+  background-position: center;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 1.3s ease;
+  will-change: transform, opacity;
+}
+
+.living-scene-backdrop.is-visible {
+  opacity: 0.96;
+}
+
+.hud-pill-icon {
+  padding: 9px 11px;
+}
+
+/* Active prompt retention bar */
+.active-prompt-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: rgba(16, 22, 38, 0.78);
+  backdrop-filter: blur(12px);
+  border: 1px solid rgba(255, 214, 138, 0.34);
+  color: #fff6e6;
+  border-radius: 14px;
+  padding: 7px 12px;
+  font-size: 12.5px;
+}
+
+.active-prompt-tag {
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.07em;
+  background: rgba(255, 214, 138, 0.22);
+  color: var(--gold-glow);
+  padding: 2px 7px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+
+.active-prompt-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-style: italic;
+}
+
+.active-prompt-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: rgba(255, 245, 228, 0.14);
+  color: #fff6e6;
+  border: 1px solid rgba(255, 214, 138, 0.28);
+  border-radius: 999px;
+  padding: 3px 9px;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.active-prompt-btn:hover:not(:disabled) {
+  background: rgba(255, 245, 228, 0.24);
+}
+
+/* Compact Age / Tone / Visual Quality selector chips */
+.presenter-selectors-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+.selector-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: rgba(16, 23, 39, 0.74);
+  backdrop-filter: blur(10px);
+  border: 1px solid rgba(255, 210, 125, 0.3);
+  border-radius: 999px;
+  padding: 4px 10px 4px 11px;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--gold-glow);
+}
+
+.selector-chip select {
+  background: transparent;
+  border: none;
+  color: #fff6e8;
+  font: inherit;
+  font-weight: 600;
+  outline: none;
+  cursor: pointer;
+}
+
+.selector-chip select option {
+  background: #1b253b;
+  color: #fff6e8;
+}
+
+/* Live weaving progress indicator */
+.weaving-progress-card {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -58%);
+  z-index: 14;
+  width: min(490px, calc(100% - 32px));
+  background: rgba(17, 24, 42, 0.82);
+  backdrop-filter: blur(16px);
+  border: 1px solid rgba(255, 214, 138, 0.42);
+  border-radius: 20px;
+  padding: 18px 22px;
+  color: #fff6e8;
+  text-align: center;
+  box-shadow: 0 20px 50px rgba(6, 9, 18, 0.55);
+}
+
+.weaving-header {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  font-size: 15px;
+  color: var(--gold-glow);
+}
+
+.spin-icon {
+  animation: spin 1.1s linear infinite;
+}
+
+@keyframes spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+.weaving-prompt {
+  margin: 10px 0 14px;
+  font-family: var(--font-display);
+  font-size: 14.5px;
+  line-height: 1.45;
+  color: rgba(255, 245, 230, 0.92);
+}
+
+.weaving-steps-dots {
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+}
+
+.weaving-steps-dots span {
+  width: 34px;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(255, 224, 165, 0.2);
+  transition: background 0.35s ease;
+}
+
+.weaving-steps-dots span.is-lit {
+  background: var(--gold-glow);
+}
+
+/* Presenter export & KidZone share UI */
+.checkbox-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  margin-bottom: 12px;
+  cursor: pointer;
+}
+
+.export-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.share-kidzone-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  background: linear-gradient(135deg, #c67f35, #8f531a);
+  color: #fff;
+  border: none;
+  border-radius: 12px;
+  padding: 12px 16px;
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.share-kidzone-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.inline-err-small {
+  margin: 8px 0 0;
+  font-size: 12px;
+  color: #9e271d;
+}
+
+.published-link-box {
+  margin-top: 12px;
+  background: #f5ede0;
+  border: 1px solid var(--border-warm);
+  border-radius: 10px;
+  padding: 10px 12px;
+}
+
+.published-label {
+  display: block;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--moss);
+  margin-bottom: 6px;
+}
+
+.published-link-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.published-url {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ochre-deep);
+}
+
+.copy-mini-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: #fff;
+  border: 1px solid var(--border-warm);
+  border-radius: 8px;
+  padding: 4px 9px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+/* Creation History Drawer */
+.history-toolbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 12.5px;
+  color: var(--ink-soft);
+}
+
+.text-danger-btn {
+  background: transparent;
+  border: none;
+  color: #a32c22;
+  font-weight: 700;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.history-card {
+  display: flex;
+  gap: 11px;
+  background: #fffdf8;
+  border: 1px solid var(--border-warm);
+  border-radius: 14px;
+  padding: 10px;
+}
+
+.history-thumb {
+  width: 78px;
+  height: 78px;
+  border-radius: 10px;
+  object-fit: cover;
+  flex-shrink: 0;
+  background: #1a243a;
+}
+
+.history-meta {
+  flex: 1;
+  min-width: 0;
+}
+
+.history-meta h4 {
+  margin: 0 0 3px;
+  font-family: var(--font-display);
+  font-size: 15px;
+}
+
+.history-prompt {
+  margin: 0 0 5px;
+  font-size: 12px;
+  color: var(--ink-soft);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.history-sub {
+  display: flex;
+  gap: 5px;
+  font-size: 11px;
+  color: var(--ink-soft);
+  margin-bottom: 8px;
+}
+
+.history-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.history-open-btn {
+  background: var(--ochre-deep);
+  color: #fff;
+  border: none;
+  border-radius: 999px;
+  padding: 5px 12px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.history-link-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--moss);
+  text-decoration: none;
+  padding: 4px 8px;
+  border-radius: 999px;
+  background: rgba(62, 107, 76, 0.12);
+}
+
+.history-del-btn {
+  margin-left: auto;
+  background: rgba(163, 44, 34, 0.08);
+  color: #a32c22;
+  border: none;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+
+/* Isolated Read-Only KidZone Viewer (kidzone.worldofwonder.app) */
+.kidzone-shell {
+  min-height: 100vh;
+  height: 100vh;
+  overflow-y: auto;
+  padding: 24px 16px 48px;
+  background: radial-gradient(circle at 50% 10%, #2a3e63 0%, #152038 58%, #0d1424 100%);
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+}
+
+.kidzone-book,
+.kidzone-empty-card {
+  width: min(860px, 100%);
+  background: var(--parchment-solid);
+  border-radius: 24px;
+  border: 1px solid rgba(255, 222, 165, 0.38);
+  overflow: hidden;
+  box-shadow: 0 24px 64px rgba(5, 8, 16, 0.55);
+}
+
+.kidzone-banner {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.kidzone-empty-body {
+  padding: 28px;
+  text-align: center;
+}
+
+.kidzone-empty-body h1 {
+  margin: 10px 0 8px;
+  font-family: var(--font-display);
+}
+
+.kidzone-empty-body p {
+  margin: 0 auto;
+  max-width: 520px;
+  line-height: 1.6;
+  color: var(--ink-soft);
+}
+
+.kidzone-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+  background: rgba(198, 127, 53, 0.14);
+  color: var(--ochre-deep);
+}
+
+.kidzone-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 20px;
+  border-bottom: 1px solid var(--border-warm);
+  background: #fffdf8;
+}
+
+.kidzone-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.kidzone-brand img {
+  border-radius: 50%;
+}
+
+.kidzone-brand strong {
+  display: block;
+  font-family: var(--font-display);
+  font-size: 16px;
+}
+
+.kidzone-brand span {
+  font-size: 12px;
+  color: var(--ink-soft);
+}
+
+.kidzone-pager {
+  display: flex;
+  gap: 8px;
+}
+
+.kidzone-pager button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: var(--ochre-deep);
+  color: #fff;
+  border: none;
+  border-radius: 999px;
+  padding: 7px 14px;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.kidzone-pager button:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.kidzone-scene-wrap {
+  width: 100%;
+  background: #141c2f;
+}
+
+.kidzone-scene-img {
+  display: block;
+  width: 100%;
+  max-height: 460px;
+  object-fit: cover;
+}
+
+.kidzone-content {
+  padding: 24px 28px 30px;
+}
+
+.kidzone-content h1 {
+  margin: 6px 0 14px;
+  font-family: var(--font-display);
+  font-size: clamp(24px, 4vw, 34px);
+}
+
+.kidzone-prompt-quote {
+  margin: 0 0 14px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: #f6eee1;
+  font-size: 13.5px;
+  color: var(--ink-soft);
+}
+
+.kidzone-narration {
+  font-family: var(--font-display);
+  font-size: 19px;
+  line-height: 1.65;
+  margin: 0 0 14px;
+}
+
+.kidzone-question {
+  font-style: italic;
+  font-weight: 700;
+  color: var(--ochre-deep);
+  font-size: 16px;
+  margin: 0 0 18px;
+}
+
+.kidzone-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 10px;
+  margin-bottom: 18px;
+}
+
+.kidzone-activity {
+  background: #eef5ee;
+  border-left: 4px solid var(--moss);
+  border-radius: 12px;
+  padding: 16px 18px;
+}
+
+.kidzone-activity h3 {
+  margin: 0 0 8px;
+  color: #254b30;
+  font-size: 15px;
+}
+
+.kidzone-activity p,
+.kidzone-activity ol {
+  font-size: 14px;
+  line-height: 1.55;
+  margin: 0 0 8px;
+}
